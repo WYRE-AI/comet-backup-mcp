@@ -1,0 +1,240 @@
+/**
+ * v1 read-only MSP tools for the Comet Management Console REST API.
+ * Design: Linear WYREAI-1851. Prefix: comet_backup_*.
+ *
+ * Never expose: Account Portal billing, API token mint/revoke, server
+ * shutdown/restart, raw cometd.cfg, credential fields from profiles,
+ * restores, deletes, or other write/destructive endpoints.
+ */
+import { cometPost } from '../client.js';
+import { maxJobLogChars } from '../config.js';
+import { ArgumentError } from '../types.js';
+import type { ToolArgs, ToolDef } from './types.js';
+
+function requireString(args: ToolArgs, key: string): string {
+  const v = args[key];
+  if (typeof v !== 'string' || !v.trim()) {
+    throw new ArgumentError(`Missing required string argument: ${key}`);
+  }
+  if (v.length > 1024) throw new ArgumentError(`Argument ${key} is too long.`);
+  return v.trim();
+}
+
+function optionalString(args: ToolArgs, key: string): string | undefined {
+  const v = args[key];
+  if (v === undefined || v === null || v === '') return undefined;
+  if (typeof v !== 'string') throw new ArgumentError(`Argument ${key} must be a string.`);
+  if (v.length > 1024) throw new ArgumentError(`Argument ${key} is too long.`);
+  return v.trim();
+}
+
+function optionalNumber(args: ToolArgs, key: string): number | undefined {
+  const v = args[key];
+  if (v === undefined || v === null || v === '') return undefined;
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) throw new ArgumentError(`Argument ${key} must be a number.`);
+  return n;
+}
+
+function textTool(
+  name: string,
+  description: string,
+  properties: ToolDef['tool']['inputSchema']['properties'],
+  required: string[],
+  handler: ToolDef['handler'],
+): ToolDef {
+  return {
+    tier: 'read',
+    tool: {
+      name,
+      description,
+      inputSchema: {
+        type: 'object',
+        properties: properties ?? {},
+        ...(required.length ? { required } : {}),
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    handler,
+  };
+}
+
+export const CATALOG_TOOLS: readonly ToolDef[] = [
+  textTool(
+    'comet_backup_server_info',
+    'Get Comet Management Console version/meta information (admin/meta/version).',
+    {},
+    [],
+    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/meta/version' }),
+  ),
+
+  textTool(
+    'comet_backup_server_stats',
+    'Get Comet Management Console server statistics (admin/meta/stats).',
+    {},
+    [],
+    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/meta/stats' }),
+  ),
+
+  textTool(
+    'comet_backup_list_users',
+    'List Comet Backup user account names on this Management Console (admin/list-users).',
+    {},
+    [],
+    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/list-users' }),
+  ),
+
+  textTool(
+    'comet_backup_get_user',
+    'Get a Comet Backup user profile, including Destinations (storage vaults) (admin/get-user-profile). Credential fields in the profile response are redacted by this server when present as known secret keys.',
+    {
+      username: { type: 'string', description: 'Target Comet username (TargetUser).' },
+    },
+    ['username'],
+    async (args, creds) =>
+      cometPost(creds, {
+        path: '/api/v1/admin/get-user-profile',
+        fields: { TargetUser: requireString(args, 'username') },
+      }),
+  ),
+
+  textTool(
+    'comet_backup_list_live_devices',
+    'List live/connected Comet Backup devices via the dispatcher (admin/dispatcher/list-active).',
+    {},
+    [],
+    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/dispatcher/list-active' }),
+  ),
+
+  textTool(
+    'comet_backup_list_recent_jobs',
+    'List recent backup/restore jobs across the Management Console (admin/get-jobs-recent).',
+    {},
+    [],
+    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/get-jobs-recent' }),
+  ),
+
+  textTool(
+    'comet_backup_list_user_jobs',
+    'List jobs for a specific Comet user (admin/get-jobs-for-user).',
+    {
+      username: { type: 'string', description: 'Target Comet username (TargetUser).' },
+    },
+    ['username'],
+    async (args, creds) =>
+      cometPost(creds, {
+        path: '/api/v1/admin/get-jobs-for-user',
+        fields: { TargetUser: requireString(args, 'username') },
+      }),
+  ),
+
+  textTool(
+    'comet_backup_list_jobs_for_date_range',
+    'List jobs in a Unix-epoch date range (admin/get-jobs-for-date-range). Start/End are seconds since epoch.',
+    {
+      start: { type: 'number', description: 'Range start as Unix epoch seconds.' },
+      end: { type: 'number', description: 'Range end as Unix epoch seconds.' },
+    },
+    ['start', 'end'],
+    async (args, creds) => {
+      const start = optionalNumber(args, 'start');
+      const end = optionalNumber(args, 'end');
+      if (start === undefined || end === undefined) {
+        throw new ArgumentError('start and end are required Unix epoch seconds.');
+      }
+      return cometPost(creds, {
+        path: '/api/v1/admin/get-jobs-for-date-range',
+        fields: { Start: Math.trunc(start), End: Math.trunc(end) },
+      });
+    },
+  ),
+
+  textTool(
+    'comet_backup_get_job',
+    'Get properties for a single job by GUID (admin/get-job-properties).',
+    {
+      jobId: { type: 'string', description: 'Job GUID (JobID).' },
+    },
+    ['jobId'],
+    async (args, creds) =>
+      cometPost(creds, {
+        path: '/api/v1/admin/get-job-properties',
+        fields: { JobID: requireString(args, 'jobId') },
+      }),
+  ),
+
+  textTool(
+    'comet_backup_get_job_log',
+    'Get a job log by GUID (admin/get-job-log). Large logs are truncated by this server.',
+    {
+      jobId: { type: 'string', description: 'Job GUID (JobID).' },
+    },
+    ['jobId'],
+    async (args, creds) => {
+      const raw = await cometPost(creds, {
+        path: '/api/v1/admin/get-job-log',
+        fields: { JobID: requireString(args, 'jobId') },
+      });
+      if (typeof raw === 'string' && raw.length > maxJobLogChars()) {
+        return {
+          truncated: true,
+          maxChars: maxJobLogChars(),
+          log: raw.slice(0, maxJobLogChars()),
+        };
+      }
+      return raw;
+    },
+  ),
+
+  textTool(
+    'comet_backup_list_storage_buckets',
+    'List storage buckets on the Management Console (admin/storage/list-buckets).',
+    {},
+    [],
+    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/storage/list-buckets' }),
+  ),
+
+  textTool(
+    'comet_backup_get_storage_bucket',
+    'Get properties for a storage bucket (admin/storage/bucket-properties).',
+    {
+      bucketId: { type: 'string', description: 'Storage bucket identifier (BucketID).' },
+    },
+    ['bucketId'],
+    async (args, creds) =>
+      cometPost(creds, {
+        path: '/api/v1/admin/storage/bucket-properties',
+        fields: { BucketID: requireString(args, 'bucketId') },
+      }),
+  ),
+
+  textTool(
+    'comet_backup_list_policies',
+    'List policies configured on the Management Console (admin/policies/list).',
+    {},
+    [],
+    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/policies/list' }),
+  ),
+
+  textTool(
+    'comet_backup_list_organizations',
+    'List organizations (MSP multi-tenant) on the Management Console (admin/organization/list). Requires Auth Role / multi-tenant support.',
+    {
+      organizationId: {
+        type: 'string',
+        description: 'Optional organization filter if the Console expects one.',
+      },
+    },
+    [],
+    async (args, creds) => {
+      const organizationId = optionalString(args, 'organizationId');
+      return cometPost(creds, {
+        path: '/api/v1/admin/organization/list',
+        fields: organizationId ? { OrganizationID: organizationId } : {},
+      });
+    },
+  ),
+];
+
+export const TOOL_NAMES = CATALOG_TOOLS.map((d) => d.tool.name);
