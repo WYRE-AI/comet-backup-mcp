@@ -1,13 +1,13 @@
 /**
- * Every tool in v1 is read-only and `read` tier. The tier machinery matches
- * the rest of the fleet so Conduit's X-Conduit-Tool-Tiers contract behaves
- * the same here.
+ * Tool tiers match Jev (jev-latest) ratings in tool-tiers.json.
+ * Conduit's X-Conduit-Tool-Tiers header can only narrow this set.
  */
-export type ToolTier = 'read';
+export type ToolTier = 'read' | 'admin';
 
-export const ALL_TIERS: readonly ToolTier[] = ['read'];
+export const ALL_TIERS: readonly ToolTier[] = ['read', 'admin'];
 
-export const DEFAULT_TIERS: readonly ToolTier[] = ['read'];
+/** Unset COMET_TOOL_TIERS enables every tier so the gateway can narrow. */
+export const DEFAULT_TIERS: readonly ToolTier[] = ['read', 'admin'];
 
 /** Env vars for stdio / AUTH_MODE=env. Never read in gateway mode. */
 export const SERVER_URL_ENV = 'COMET_SERVER_URL';

@@ -41,7 +41,7 @@ ENV NODE_ENV=production \
     MCP_HTTP_PORT=8080 \
     MCP_HTTP_HOST=0.0.0.0 \
     AUTH_MODE=gateway \
-    COMET_TOOL_TIERS=read
+    COMET_TOOL_TIERS=read,admin
 
 CMD ["node", "dist/http.js"]
 

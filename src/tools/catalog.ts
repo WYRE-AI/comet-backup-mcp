@@ -7,7 +7,7 @@
  * restores, deletes, or other write/destructive endpoints.
  */
 import { cometPost } from '../client.js';
-import { maxJobLogChars } from '../config.js';
+import { maxJobLogChars, type ToolTier } from '../config.js';
 import { ArgumentError } from '../types.js';
 import type { ToolArgs, ToolDef } from './types.js';
 
@@ -36,15 +36,17 @@ function optionalNumber(args: ToolArgs, key: string): number | undefined {
   return n;
 }
 
+/** Tiers from TypeSafe Jev (jev-latest), 2026-12-16 — see tool-tiers.json. */
 function textTool(
   name: string,
+  tier: ToolTier,
   description: string,
   properties: ToolDef['tool']['inputSchema']['properties'],
   required: string[],
   handler: ToolDef['handler'],
 ): ToolDef {
   return {
-    tier: 'read',
+    tier,
     tool: {
       name,
       description,
@@ -54,6 +56,7 @@ function textTool(
         ...(required.length ? { required } : {}),
         additionalProperties: false,
       },
+      // All v1 tools are non-mutating REST reads; Conduit access uses `tier`.
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     handler,
@@ -63,6 +66,7 @@ function textTool(
 export const CATALOG_TOOLS: readonly ToolDef[] = [
   textTool(
     'comet_backup_server_info',
+    'read',
     'Get Comet Management Console version/meta information (admin/meta/version).',
     {},
     [],
@@ -71,6 +75,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_server_stats',
+    'read',
     'Get Comet Management Console server statistics (admin/meta/stats).',
     {},
     [],
@@ -79,6 +84,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_users',
+    'admin',
     'List Comet Backup user account names on this Management Console (admin/list-users).',
     {},
     [],
@@ -87,6 +93,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_get_user',
+    'admin',
     'Get a Comet Backup user profile, including Destinations (storage vaults) (admin/get-user-profile). Credential fields in the profile response are redacted by this server when present as known secret keys.',
     {
       username: { type: 'string', description: 'Target Comet username (TargetUser).' },
@@ -101,6 +108,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_live_devices',
+    'read',
     'List live/connected Comet Backup devices via the dispatcher (admin/dispatcher/list-active).',
     {},
     [],
@@ -109,6 +117,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_recent_jobs',
+    'read',
     'List recent backup/restore jobs across the Management Console (admin/get-jobs-recent).',
     {},
     [],
@@ -117,6 +126,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_user_jobs',
+    'read',
     'List jobs for a specific Comet user (admin/get-jobs-for-user).',
     {
       username: { type: 'string', description: 'Target Comet username (TargetUser).' },
@@ -131,6 +141,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_jobs_for_date_range',
+    'read',
     'List jobs in a Unix-epoch date range (admin/get-jobs-for-date-range). Start/End are seconds since epoch.',
     {
       start: { type: 'number', description: 'Range start as Unix epoch seconds.' },
@@ -152,6 +163,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_get_job',
+    'read',
     'Get properties for a single job by GUID (admin/get-job-properties).',
     {
       jobId: { type: 'string', description: 'Job GUID (JobID).' },
@@ -166,6 +178,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_get_job_log',
+    'admin',
     'Get a job log by GUID (admin/get-job-log). Large logs are truncated by this server.',
     {
       jobId: { type: 'string', description: 'Job GUID (JobID).' },
@@ -189,6 +202,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_storage_buckets',
+    'read',
     'List storage buckets on the Management Console (admin/storage/list-buckets).',
     {},
     [],
@@ -197,6 +211,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_get_storage_bucket',
+    'read',
     'Get properties for a storage bucket (admin/storage/bucket-properties).',
     {
       bucketId: { type: 'string', description: 'Storage bucket identifier (BucketID).' },
@@ -211,6 +226,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_policies',
+    'read',
     'List policies configured on the Management Console (admin/policies/list).',
     {},
     [],
@@ -219,6 +235,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_organizations',
+    'read',
     'List organizations (MSP multi-tenant) on the Management Console (admin/organization/list). Requires Auth Role / multi-tenant support.',
     {
       organizationId: {

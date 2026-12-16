@@ -10,7 +10,7 @@ services:
       - MCP_HTTP_PORT=8080
       - MCP_HTTP_HOST=0.0.0.0
       - AUTH_MODE=gateway
-      - COMET_TOOL_TIERS=read
+      - COMET_TOOL_TIERS=read,admin
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - CONDUIT_S2S_SECRET=${CONDUIT_S2S_SECRET:?set CONDUIT_S2S_SECRET}
     read_only: true

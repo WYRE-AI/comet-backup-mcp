@@ -40,26 +40,26 @@ Same pattern as Conduit’s Unitrends validate path (`pinOrRejectBaseUrl` / `rej
 
 Never log credentials or `CONDUIT_S2S_SECRET`.
 
-## v1 tools (read-only)
+## v1 tools (non-mutating)
 
-| Tool | Upstream |
-| --- | --- |
-| `comet_backup_server_info` | `admin/meta/version` |
-| `comet_backup_server_stats` | `admin/meta/stats` |
-| `comet_backup_list_users` | `admin/list-users` |
-| `comet_backup_get_user` | `admin/get-user-profile` |
-| `comet_backup_list_live_devices` | `admin/dispatcher/list-active` |
-| `comet_backup_list_recent_jobs` | `admin/get-jobs-recent` |
-| `comet_backup_list_user_jobs` | `admin/get-jobs-for-user` |
-| `comet_backup_list_jobs_for_date_range` | `admin/get-jobs-for-date-range` |
-| `comet_backup_get_job` | `admin/get-job-properties` |
-| `comet_backup_get_job_log` | `admin/get-job-log` (truncated) |
-| `comet_backup_list_storage_buckets` | `admin/storage/list-buckets` |
-| `comet_backup_get_storage_bucket` | `admin/storage/bucket-properties` |
-| `comet_backup_list_policies` | `admin/policies/list` |
-| `comet_backup_list_organizations` | `admin/organization/list` |
+| Tool | Tier | Upstream |
+| --- | --- | --- |
+| `comet_backup_server_info` | read | `admin/meta/version` |
+| `comet_backup_server_stats` | read | `admin/meta/stats` |
+| `comet_backup_list_users` | admin | `admin/list-users` |
+| `comet_backup_get_user` | admin | `admin/get-user-profile` |
+| `comet_backup_list_live_devices` | read | `admin/dispatcher/list-active` |
+| `comet_backup_list_recent_jobs` | read | `admin/get-jobs-recent` |
+| `comet_backup_list_user_jobs` | read | `admin/get-jobs-for-user` |
+| `comet_backup_list_jobs_for_date_range` | read | `admin/get-jobs-for-date-range` |
+| `comet_backup_get_job` | read | `admin/get-job-properties` |
+| `comet_backup_get_job_log` | admin | `admin/get-job-log` (truncated) |
+| `comet_backup_list_storage_buckets` | read | `admin/storage/list-buckets` |
+| `comet_backup_get_storage_bucket` | read | `admin/storage/bucket-properties` |
+| `comet_backup_list_policies` | read | `admin/policies/list` |
+| `comet_backup_list_organizations` | read | `admin/organization/list` |
 
-Tool tier classifications for Conduit live in `tool-tiers.json` (Jev / TypeSafe). See that file for current status.
+Tool tier classifications for Conduit live in `tool-tiers.json` (TypeSafe **jev-latest**, classified 2026-12-16). Runtime `ToolDef.tier` matches that file: 11 `read`, 3 `admin` (`list_users`, `get_user`, `get_job_log`).
 
 ## Local development
 

@@ -19,11 +19,16 @@ function stubPublicDns() {
 }
 
 describe('tool catalog', () => {
-  it(`exposes ${TOOL_COUNT} read-only tools`, () => {
+  it(`exposes ${TOOL_COUNT} non-mutating tools with Jev tiers`, () => {
     expect(ALL_TOOL_DEFS).toHaveLength(TOOL_COUNT);
     expect(TOOL_NAMES).toHaveLength(TOOL_COUNT);
+    const admin = new Set([
+      'comet_backup_list_users',
+      'comet_backup_get_user',
+      'comet_backup_get_job_log',
+    ]);
     for (const def of ALL_TOOL_DEFS) {
-      expect(def.tier).toBe('read');
+      expect(admin.has(def.tool.name) ? 'admin' : 'read').toBe(def.tier);
       expect(def.tool.annotations?.readOnlyHint).toBe(true);
       expect(def.tool.annotations?.destructiveHint).toBe(false);
       expect(def.tool.name.startsWith('comet_backup_')).toBe(true);
@@ -44,7 +49,7 @@ describe('tool dispatch', () => {
       }),
     );
 
-    const toolset = buildToolset(new Set(['read']));
+    const toolset = buildToolset(new Set(['read', 'admin']));
     const result = await runWithCredentials(
       { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
       () => toolset.dispatch('comet_backup_server_info', {}),
@@ -59,7 +64,7 @@ describe('tool dispatch', () => {
     lockGatewayMode();
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    const toolset = buildToolset(new Set(['read']));
+    const toolset = buildToolset(new Set(['read', 'admin']));
     const result = await runWithCredentials(
       { serverUrl: 'https://127.0.0.1', username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
       () => toolset.dispatch('comet_backup_list_users', {}),
@@ -75,7 +80,7 @@ describe('tool dispatch', () => {
     const huge = 'x'.repeat(50_000);
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(huge)));
     process.env.COMET_MAX_JOB_LOG_CHARS = '1000';
-    const toolset = buildToolset(new Set(['read']));
+    const toolset = buildToolset(new Set(['read', 'admin']));
     const result = await runWithCredentials(
       { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
       () => toolset.dispatch('comet_backup_get_job_log', { jobId: 'job-1' }),
