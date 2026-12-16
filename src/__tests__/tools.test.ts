@@ -4,7 +4,7 @@ import { runWithCredentials } from '../client.js';
 import { resetGatewayLock, lockGatewayMode } from '../config.js';
 import { ALL_TOOL_DEFS, buildToolset, resetToolsets } from '../tools/index.js';
 import { TOOL_NAMES } from '../tools/catalog.js';
-import { FAKE_SERVER_URL, FAKE_TOKEN, FAKE_USERNAME, jsonResponse, textOf, TOOL_COUNT } from './helpers.js';
+import { FAKE_SERVER_URL, FAKE_TOKEN, FAKE_USERNAME, jsonResponse, textOf, textResponse, TOOL_COUNT } from './helpers.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -78,7 +78,7 @@ describe('tool dispatch', () => {
     stubPublicDns();
     lockGatewayMode();
     const huge = 'x'.repeat(50_000);
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(huge)));
+    vi.stubGlobal('fetch', vi.fn(async () => textResponse(huge)));
     process.env.COMET_MAX_JOB_LOG_CHARS = '1000';
     const toolset = buildToolset(new Set(['read', 'admin']));
     const result = await runWithCredentials(
@@ -88,5 +88,69 @@ describe('tool dispatch', () => {
     delete process.env.COMET_MAX_JOB_LOG_CHARS;
     expect(result.isError).toBeFalsy();
     expect(textOf(result)).toContain('truncated');
+  });
+
+  it('requires the Simple parameter for server stats', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () => jsonResponse({ Version: '26.9.0' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+
+    const stats = ALL_TOOL_DEFS.find((tool) => tool.tool.name === 'comet_backup_server_stats');
+    expect(stats?.tool.inputSchema.required).toEqual(['Simple']);
+    expect(stats?.tool.inputSchema.properties).toMatchObject({
+      Simple: { type: 'boolean' },
+    });
+
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_server_stats', {}),
+    );
+    expect(result.isError).toBeFalsy();
+    const call = fetchMock.mock.calls[0] as unknown as [string | URL | Request, RequestInit];
+    const body = String(call[1]?.body);
+    expect(body).toContain('Simple=true');
+  });
+
+  it('rejects non-number date arguments before calling Comet', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_list_jobs_for_date_range', {
+        start: false,
+        end: [],
+      }),
+    );
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('Argument start must be a finite number.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('redacts storage bucket credentials from responses', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        BucketID: 'bucket-1',
+        ReadWriteKey: FAKE_TOKEN,
+        ReadWriteKeyFormat: 'AES-256-GCM',
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_get_storage_bucket', { bucketId: 'bucket-1' }),
+    );
+
+    expect(result.isError).toBeFalsy();
+    expect(textOf(result)).not.toContain(FAKE_TOKEN);
+    expect(textOf(result)).toContain('[REDACTED]');
   });
 });

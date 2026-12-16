@@ -12,6 +12,7 @@ const CREDENTIAL_KEYS = new Set([
   'authtoken',
   'token',
   'sessionkey',
+  'readwritekey',
   'xcometapitoken',
   'xgateway-s2s',
   'xgateways2s',

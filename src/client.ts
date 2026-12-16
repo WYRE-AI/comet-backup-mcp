@@ -35,6 +35,7 @@ import { VERSION } from './version.js';
 const credentialStore = new AsyncLocalStorage<CometCredentials>();
 const callerSignal = new AsyncLocalStorage<AbortSignal>();
 
+/** Runs a credential-scoped operation and restores the prior credential context. */
 export function runWithCredentials<T>(creds: CometCredentials, fn: () => T): T {
   return credentialStore.run(creds, fn);
 }
@@ -42,10 +43,18 @@ export function runWithCredentials<T>(creds: CometCredentials, fn: () => T): T {
 /** Secrets in scope for log redaction (never logged themselves). */
 export function scopedSecrets(): string[] {
   const c = credentialStore.getStore();
-  if (!c) return [];
-  return [c.apiToken, c.username].filter((s) => typeof s === 'string' && s.length > 0);
+  if (c) {
+    return [c.apiToken, c.username].filter((s) => typeof s === 'string' && s.length > 0);
+  }
+  if (isGatewayMode()) return [];
+  const serverUrl = process.env[SERVER_URL_ENV]?.trim();
+  const username = process.env[USERNAME_ENV]?.trim();
+  const apiToken = process.env[API_TOKEN_ENV]?.trim();
+  if (!serverUrl || !username || !apiToken) return [];
+  return [apiToken, username];
 }
 
+/** Returns credential values redaction must cover for the active context. */
 export function runWithAbortSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
   return signal ? callerSignal.run(signal, fn) : fn();
 }
@@ -56,6 +65,7 @@ function requestSignal(): AbortSignal {
   return caller ? AbortSignal.any([timeout, caller]) : timeout;
 }
 
+/** Resolves credentials from the request context or local environment. */
 export function resolveCredentials(): CometCredentials {
   const scoped = credentialStore.getStore();
   if (scoped) return scoped;
@@ -75,6 +85,7 @@ export function resolveCredentials(): CometCredentials {
   return { serverUrl, username, apiToken };
 }
 
+/** Validates credential shapes without changing credential values. */
 export function validateCredentialShapes(creds: CometCredentials): CometCredentials {
   const serverUrl = creds.serverUrl?.trim();
   const username = creds.username?.trim();
@@ -98,11 +109,14 @@ function apiPath(path: string): string {
   return cleaned;
 }
 
+/** Management Console request payload, including response mode and extra fields. */
 export interface CometRequest {
   /** Path under the Management Console, e.g. /api/v1/admin/list-users */
   path: string;
   /** Extra form fields (never Username/AuthType/Password — those come from credentials). */
   fields?: Record<string, string | number | boolean | undefined>;
+  /** Response body interpretation; Comet job logs use text/plain. */
+  responseMode?: 'json' | 'text';
 }
 
 /**
@@ -145,7 +159,14 @@ export async function cometPost(creds: CometCredentials, req: CometRequest): Pro
   let res: Response;
   try {
     res = await fetch(url, init);
+    rejectIfRedirect(res, 'Comet server');
+    const responseMode = req.responseMode ?? 'json';
+    const credentialSecrets = [validated.username, validated.apiToken].filter(
+      (secret) => typeof secret === 'string' && secret.length > 0,
+    );
+    return await readResult(res, path, responseMode, credentialSecrets);
   } catch (err) {
+    if (err instanceof CometApiError) throw err;
     const aborted = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     if (aborted) throw new CometApiError('The Comet API request timed out or was cancelled.');
     if (err instanceof SsrfError) throw err;
@@ -158,16 +179,19 @@ export async function cometPost(creds: CometCredentials, req: CometRequest): Pro
       // ignore
     }
   }
-
-  rejectIfRedirect(res, 'Comet server');
-  return readResult(res, path);
 }
 
-async function readResult(res: Response, path: string): Promise<unknown> {
-  if (!res.ok) throw await vendorError(res, path);
+async function readResult(
+  res: Response,
+  path: string,
+  responseMode: 'json' | 'text',
+  credentialSecrets: readonly string[],
+): Promise<unknown> {
+  if (!res.ok) throw await vendorError(res, path, credentialSecrets);
 
   const text = await readBoundedText(res, maxUpstreamBytes());
   if (!text) return null;
+  if (responseMode === 'text') return text;
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -175,7 +199,11 @@ async function readResult(res: Response, path: string): Promise<unknown> {
   }
 }
 
-async function vendorError(res: Response, path: string): Promise<CometApiError> {
+async function vendorError(
+  res: Response,
+  path: string,
+  credentialSecrets: readonly string[],
+): Promise<CometApiError> {
   const body = await readBoundedText(res, 64 * 1024).catch(() => '');
   let message: string | undefined;
   try {
@@ -196,7 +224,7 @@ async function vendorError(res: Response, path: string): Promise<CometApiError> 
         : status === 429
           ? ': rate limited'
           : '';
-  const safeMsg = message ? renderSafe(message, 500, []) : undefined;
+  const safeMsg = message ? renderSafe(message, 500, credentialSecrets) : undefined;
   return new CometApiError(
     [`Comet API error (HTTP ${status}) on POST ${path}${hint}.`, safeMsg].filter(Boolean).join(' '),
     status,

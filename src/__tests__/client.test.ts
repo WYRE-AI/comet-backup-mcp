@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { promises as dns } from 'node:dns';
 import { cometPost, resolveCredentials, runWithCredentials, validateCredentialShapes } from '../client.js';
 import { lockGatewayMode, resetGatewayLock } from '../config.js';
-import { FAKE_SERVER_URL, FAKE_TOKEN, FAKE_USERNAME, jsonResponse } from './helpers.js';
+import { FAKE_SERVER_URL, FAKE_TOKEN, FAKE_USERNAME, jsonResponse, textResponse } from './helpers.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -91,5 +91,22 @@ describe('cometPost', () => {
     stubPublicDns();
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ Message: 'bad' }, 401)));
     await expect(cometPost(creds, { path: '/api/v1/admin/list-users' })).rejects.toThrow(/API token/i);
+  });
+
+  it('returns text responses without JSON parsing', async () => {
+    stubPublicDns();
+    vi.stubGlobal('fetch', vi.fn(async () => textResponse('Backup completed')));
+    await expect(
+      cometPost(creds, { path: '/api/v1/admin/get-job-log', fields: { JobID: 'job-1' }, responseMode: 'text' }),
+    ).resolves.toBe('Backup completed');
+  });
+
+  it('redacts environment credentials from vendor errors', async () => {
+    stubPublicDns();
+    process.env.COMET_SERVER_URL = FAKE_SERVER_URL;
+    process.env.COMET_USERNAME = FAKE_USERNAME;
+    process.env.COMET_API_TOKEN = FAKE_TOKEN;
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ Message: `Comet rejected ${FAKE_TOKEN}` }, 401)));
+    await expect(cometPost(creds, { path: '/api/v1/admin/list-users' })).rejects.toThrow(/\[REDACTED\]/);
   });
 });

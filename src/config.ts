@@ -4,17 +4,20 @@
  */
 export type ToolTier = 'read' | 'admin';
 
+/** All tool tiers supported by this server. */
 export const ALL_TIERS: readonly ToolTier[] = ['read', 'admin'];
 
-/** Unset COMET_TOOL_TIERS enables every tier so the gateway can narrow. */
+/** Tool tiers enabled when COMET_TOOL_TIERS is unset or blank. */
 export const DEFAULT_TIERS: readonly ToolTier[] = ['read', 'admin'];
 
-/** Env vars for stdio / AUTH_MODE=env. Never read in gateway mode. */
+/** Environment variables for stdio and AUTH_MODE=env. Never read in gateway mode. */
 export const SERVER_URL_ENV = 'COMET_SERVER_URL';
+/** Environment variable carrying the Comet Management Console username. */
 export const USERNAME_ENV = 'COMET_USERNAME';
+/** Environment variable carrying the Comet Management Console API token. */
 export const API_TOKEN_ENV = 'COMET_API_TOKEN';
 
-/** Env var naming the enabled tool tiers. */
+/** Environment variable naming the enabled tool tiers. */
 export const TOOL_TIERS_ENV = 'COMET_TOOL_TIERS';
 
 /** Request header carrying Conduit's per-request tier narrow (Node lowercases). */
@@ -66,25 +69,31 @@ function positiveInt(raw: string | undefined, fallback: number, max: number, min
   return Math.min(n, max);
 }
 
+/** Maximum accepted Management Console request body size. */
 export const MAX_BODY_BYTES = 1024 * 1024;
 
+/** Management Console request timeout in milliseconds. */
 export function requestTimeoutMs(): number {
   return positiveInt(process.env.COMET_REQUEST_TIMEOUT_MS, 30_000, 120_000);
 }
 
+/** Maximum characters retained in successful tool responses. */
 export function maxResponseChars(): number {
   return positiveInt(process.env.COMET_MAX_RESPONSE_CHARS, 60_000, 1_000_000);
 }
 
+/** Maximum bytes retained in successful Management Console responses. */
 export function maxUpstreamBytes(): number {
   return positiveInt(process.env.COMET_MAX_UPSTREAM_BYTES, 4 * 1024 * 1024, 128 * 1024 * 1024);
 }
 
 /** Job log responses can be large; cap more aggressively by default. */
+/** Maximum characters retained in Management Console job logs. */
 export function maxJobLogChars(): number {
   return positiveInt(process.env.COMET_MAX_JOB_LOG_CHARS, 32_000, 500_000);
 }
 
+/** Authentication mode: gateway credentials or local environment credentials. */
 export type AuthMode = 'gateway' | 'env';
 
 export function parseAuthMode(raw: string | undefined): AuthMode {

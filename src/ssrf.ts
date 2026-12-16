@@ -16,17 +16,22 @@ import net from 'node:net';
 import { Agent, buildConnector, type Dispatcher } from 'undici';
 import { SsrfError } from './types.js';
 
+/** Internal error code returned when a dialed peer is not publicly reachable. */
 export const PEER_NON_PUBLIC = 'peer_non_public';
+/** Message used when connection to the Comet Management Console fails. */
 export const CONNECT_FAILED_MESSAGE = 'Could not connect.';
 
+/** Request initialization with an optional pinned undici dispatcher. */
 export type PinnableRequestInit = RequestInit & { dispatcher?: Dispatcher };
 
+/** Public origin and pinned dial target for a Comet Management Console URL. */
 export interface PinnedDialTarget {
   addresses: string[];
   origin: string;
   dispatcher: Dispatcher;
 }
 
+/** Validates and resolves a customer-supplied HTTPS origin without exposing it in errors. */
 async function resolveAndValidate(input: string): Promise<{ origin: string; hostname: string; addrs: string[] }> {
   let url: URL;
   try {
@@ -75,12 +80,13 @@ async function resolveAndValidate(input: string): Promise<{ origin: string; host
   return { origin: url.origin, hostname, addrs };
 }
 
-/** Normalize and validate a customer serverUrl; returns origin (scheme://host[:port]). */
+/** Validate a customer server URL and return its normalized public HTTPS origin. */
 export async function validateVendorBaseUrl(input: string): Promise<string> {
   const { origin } = await resolveAndValidate(input.trim());
   return origin;
 }
 
+/** Validate, resolve, and pin a customer server URL to a public-only undici dispatcher. */
 export async function validateAndPinVendorUrl(input: string): Promise<PinnedDialTarget> {
   const { origin, addrs } = await resolveAndValidate(input.trim());
   return {
@@ -90,17 +96,20 @@ export async function validateAndPinVendorUrl(input: string): Promise<PinnedDial
   };
 }
 
+/** Resolved address family and address used for pinning. */
 export interface PinnedLookupAddress {
   address: string;
   family: number;
 }
 
+/** Callback used to resolve a pinned address family for a hostname. */
 export type PinnedLookupFunction = (
   hostname: string,
   options: { family?: number | 'IPv4' | 'IPv6'; all?: boolean; hints?: number } | undefined,
   callback: (err: Error | null, address: string | PinnedLookupAddress[], family?: number) => void,
 ) => void;
 
+/** Build a pinned DNS lookup function for the supplied addresses. */
 export function buildPinnedLookup(addrs: string[]): PinnedLookupFunction {
   return (_hostname, options, callback) => {
     const wantFamily = normalizeFamily(options?.family);
@@ -128,6 +137,7 @@ function normalizeFamily(family: number | 'IPv4' | 'IPv6' | undefined): number {
   return family ?? 0;
 }
 
+/** Return whether an IP address is publicly reachable. */
 export function isPublicIp(ip: string): boolean {
   const family = net.isIP(ip);
   if (family === 4) return isPublicIpv4(ip);
@@ -138,12 +148,14 @@ export function isPublicIp(ip: string): boolean {
   return false;
 }
 
+/** Reject an unexpected redirect response without following it. */
 export function rejectIfRedirect(res: Response, label = 'Comet server'): void {
   if (res.status >= 300 && res.status < 400) {
     throw new SsrfError(`${label} returned an unexpected redirect (HTTP ${res.status}) — refusing to follow it.`);
   }
 }
 
+/** Describe a connection failure while omitting sensitive transport details. */
 export function describeConnectFailure(err: unknown): { message: string; cause: string } {
   const code =
     err instanceof Error && err.cause instanceof Error
@@ -155,6 +167,7 @@ export function describeConnectFailure(err: unknown): { message: string; cause: 
   return { message: CONNECT_FAILED_MESSAGE, cause };
 }
 
+/** Create a connector that permits only public Comet addresses. */
 export function publicOnlyConnector(
   options: buildConnector.BuildOptions = {},
   isAllowed: (ip: string) => boolean = isPublicIp,
@@ -203,6 +216,7 @@ function checkedLookup(lookup: LookupFn, isAllowed: (ip: string) => boolean): Lo
   };
 }
 
+/** Create a public-only undici agent for pinned Comet connections. */
 export function createPublicOnlyAgent(connectOptions: buildConnector.BuildOptions = {}): Agent {
   return new Agent({ connect: publicOnlyConnector(connectOptions) });
 }

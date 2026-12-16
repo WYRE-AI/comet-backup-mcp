@@ -18,6 +18,13 @@ export function jsonResponse(body: unknown, status = 200, headers: Record<string
   });
 }
 
+export function textResponse(body: string, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'text/plain', ...headers },
+  });
+}
+
 export function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
   const block = result.content[0];
   if (!block || block.type !== 'text' || typeof block.text !== 'string') {

@@ -31,9 +31,10 @@ function optionalString(args: ToolArgs, key: string): string | undefined {
 function optionalNumber(args: ToolArgs, key: string): number | undefined {
   const v = args[key];
   if (v === undefined || v === null || v === '') return undefined;
-  const n = typeof v === 'number' ? v : Number(v);
-  if (!Number.isFinite(n)) throw new ArgumentError(`Argument ${key} must be a number.`);
-  return n;
+  if (typeof v !== 'number' || !Number.isFinite(v)) {
+    throw new ArgumentError(`Argument ${key} must be a finite number.`);
+  }
+  return v;
 }
 
 /** Tiers from TypeSafe Jev (jev-latest), 2026-12-16 — see tool-tiers.json. */
@@ -77,9 +78,15 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
     'comet_backup_server_stats',
     'read',
     'Get Comet Management Console server statistics (admin/meta/stats).',
-    {},
-    [],
-    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/meta/stats' }),
+    {
+      Simple: { type: 'boolean', description: 'Return the requested Comet statistics format.' },
+    },
+    ['Simple'],
+    async (_args, creds) =>
+      cometPost(creds, {
+        path: '/api/v1/admin/meta/stats',
+        fields: { Simple: true },
+      }),
   ),
 
   textTool(
@@ -188,6 +195,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
       const raw = await cometPost(creds, {
         path: '/api/v1/admin/get-job-log',
         fields: { JobID: requireString(args, 'jobId') },
+        responseMode: 'text',
       });
       if (typeof raw === 'string' && raw.length > maxJobLogChars()) {
         return {
