@@ -426,7 +426,32 @@ describe('tool dispatch', () => {
     expect(output).not.toContain('AZBAccountKey');
   });
 
-  it('projects list_policies through an allow-list and drops UserPolicy', async () => {
+  it('projects list_policies id→name maps as strings', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        'policy-guid-1': 'Daily backups',
+        'policy-guid-2': 'Weekly backups',
+        'policy-guid-num': 42,
+        'policy-guid-null': null,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_list_policies', {}),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(textOf(result))).toEqual({
+      'policy-guid-1': 'Daily backups',
+      'policy-guid-2': 'Weekly backups',
+    });
+    expect(fetchMock.mock.calls[0]?.[0]?.toString()).toContain('/api/v1/admin/policies/list');
+  });
+
+  it('projects list_policies GroupPolicy objects through an allow-list and drops Policy/UserPolicy', async () => {
     stubPublicDns();
     lockGatewayMode();
     const fetchMock = vi.fn(async () =>
@@ -436,13 +461,16 @@ describe('tool dispatch', () => {
           Name: 'Daily backups',
           Description: 'Nightly MSP policy',
           OrganizationID: 'org-1',
-          IsDefault: true,
+          DefaultPolicy: true,
           CreatedAt: '2026-01-01T00:00:00Z',
           UpdatedAt: '2026-02-01T00:00:00Z',
-          UserPolicy: {
+          Policy: {
             Password: 'policy-password-secret',
             TOTPKey: 'policy-totp-secret',
             Nested: { Token: 'policy-token-secret' },
+          },
+          UserPolicy: {
+            Password: 'userpolicy-password-secret',
           },
           UnknownBlob: { Secret: 'policy-unknown-secret' },
         },
@@ -461,7 +489,7 @@ describe('tool dispatch', () => {
         Name: 'Daily backups',
         Description: 'Nightly MSP policy',
         OrganizationID: 'org-1',
-        IsDefault: true,
+        DefaultPolicy: true,
         CreatedAt: '2026-01-01T00:00:00Z',
         UpdatedAt: '2026-02-01T00:00:00Z',
       },
@@ -471,6 +499,7 @@ describe('tool dispatch', () => {
       'policy-password-secret',
       'policy-totp-secret',
       'policy-token-secret',
+      'userpolicy-password-secret',
       'policy-unknown-secret',
     ]) {
       expect(output).not.toContain(secret);
@@ -478,5 +507,7 @@ describe('tool dispatch', () => {
     for (const key of ['UserPolicy', 'UnknownBlob', 'Password', 'TOTPKey']) {
       expect(output).not.toContain(key);
     }
+    // "Policy" key alone is too ambiguous in JSON; ensure nested Policy object is gone
+    expect(output).not.toContain('"Policy"');
   });
 });

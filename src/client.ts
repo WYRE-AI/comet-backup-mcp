@@ -159,7 +159,11 @@ export async function cometPost(creds: CometCredentials, req: CometRequest): Pro
   let res: Response;
   try {
     res = await fetch(url, init);
-    rejectIfRedirect(res, 'Comet server');
+    if (res.status >= 300 && res.status < 400) {
+      // Cancel any redirect body before throwing so close() is not held open.
+      await res.body?.cancel().catch(() => undefined);
+      rejectIfRedirect(res, 'Comet server');
+    }
     const responseMode = req.responseMode ?? 'json';
     const credentialSecrets = [validated.username, validated.apiToken].filter(
       (secret) => typeof secret === 'string' && secret.length > 0,

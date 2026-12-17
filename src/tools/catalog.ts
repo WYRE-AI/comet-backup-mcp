@@ -248,6 +248,7 @@ const SAFE_GROUP_POLICY_FIELDS = new Set([
   'organizationid',
   'isdefault',
   'default',
+  'defaultpolicy',
   'createdat',
   'updatedat',
   'modifiedat',
@@ -266,7 +267,13 @@ function projectGroupPolicy(value: unknown): Record<string, unknown> {
 }
 
 function projectGroupPolicies(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((entry) => projectGroupPolicy(entry));
+  if (Array.isArray(value)) {
+    return value.flatMap((entry) => {
+      if (typeof entry === 'string') return [entry];
+      if (isObject(entry)) return [projectGroupPolicy(entry)];
+      return [];
+    });
+  }
   if (!isObject(value)) return emptyDict();
 
   const policiesKey = Object.keys(value).find((key) => {
@@ -279,16 +286,15 @@ function projectGroupPolicies(value: unknown): unknown {
     return wrapped;
   }
 
-  const entries = Object.entries(value);
-  if (entries.length > 0 && entries.every(([, entry]) => isObject(entry))) {
-    const out = emptyDict();
-    for (const [key, entry] of entries) {
-      out[key] = projectGroupPolicy(entry);
-    }
-    return out;
+  // /policies/list → Dictionary<string, string> (id → name).
+  // /policies/list-full → Dictionary<string, GroupPolicy> (id → object).
+  const out = emptyDict();
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') out[key] = entry;
+    else if (isObject(entry)) out[key] = projectGroupPolicy(entry);
+    // Drop non-string, non-object values.
   }
-
-  return projectGroupPolicy(value);
+  return out;
 }
 
 /** Tiers from TypeSafe Jev (jev-latest), 2026-12-16 — see tool-tiers.json. */
@@ -491,7 +497,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
   textTool(
     'comet_backup_list_policies',
     'read',
-    'List policies configured on the Management Console (admin/policies/list). Returns allow-listed GroupPolicy metadata only; nested UserPolicy is never returned.',
+    'List policies configured on the Management Console (admin/policies/list). Projects the id→name map as strings, or allow-listed GroupPolicy metadata when objects are returned; nested Policy/UserPolicy is never returned.',
     {},
     [],
     async (_args, creds) =>

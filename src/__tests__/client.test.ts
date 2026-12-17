@@ -121,15 +121,17 @@ describe('cometPost', () => {
       order.push('destroy');
     });
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        queueMicrotask(() => {
+    // highWaterMark: 0 + pull records consumption (not enqueue-time production).
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
           order.push('body');
           controller.enqueue(new TextEncoder().encode('{"ok":true}'));
           controller.close();
-        });
+        },
       },
-    });
+      { highWaterMark: 0 },
+    );
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })),
@@ -141,5 +143,6 @@ describe('cometPost', () => {
     closeSpy.mockRestore();
     destroySpy.mockRestore();
   });
+
 
 });
