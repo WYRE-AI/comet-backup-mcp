@@ -8,7 +8,7 @@
  */
 import { cometPost } from '../client.js';
 import { maxJobLogChars, type ToolTier } from '../config.js';
-import { ArgumentError } from '../types.js';
+import { ArgumentError, CometApiError } from '../types.js';
 import type { ToolArgs, ToolDef } from './types.js';
 
 function requireString(args: ToolArgs, key: string): string {
@@ -257,11 +257,39 @@ function projectBucket(value: unknown): Record<string, unknown> {
 }
 
 /**
- * storage/list-buckets → Dictionary<string, BucketProperties>.
- * storage/bucket-properties → a single BucketProperties object.
+ * Comet may return CometAPIResponseMessage on HTTP 2xx. Detect that before
+ * allow-list projection drops Status/Message and turns the failure into `{}`.
+ * Field names are matched case-insensitively; Status must be a finite number >= 400.
+ */
+function assertNotCometErrorEnvelope(value: unknown): void {
+  if (!isObject(value)) return;
+  let status: number | undefined;
+  let message: string | undefined;
+  for (const [key, fieldValue] of Object.entries(value)) {
+    const normalized = normalizeKey(key);
+    if (normalized === 'status' && typeof fieldValue === 'number' && Number.isFinite(fieldValue)) {
+      status = fieldValue;
+    } else if (normalized === 'message' && typeof fieldValue === 'string') {
+      message = fieldValue;
+    }
+  }
+  if (status !== undefined && status >= 400 && message !== undefined) {
+    throw new CometApiError(`Comet API error (Status ${status}): ${message}`, status);
+  }
+}
+
+/** storage/bucket-properties → always a single BucketProperties object. */
+function projectBucketProperties(value: unknown): Record<string, unknown> {
+  assertNotCometErrorEnvelope(value);
+  return projectBucket(value);
+}
+
+/**
+ * storage/list-buckets → Dictionary<string, BucketProperties> (or wrapper/array).
  * Project every bucket; drop unlisted / secret-bearing fields by default.
  */
 function projectBuckets(value: unknown): unknown {
+  assertNotCometErrorEnvelope(value);
   if (Array.isArray(value)) return value.map((entry) => projectBucket(entry));
   if (!isObject(value)) return emptyDict();
 
@@ -565,7 +593,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
     },
     ['bucketId'],
     async (args, creds) =>
-      projectBuckets(
+      projectBucketProperties(
         await cometPost(creds, {
           path: '/api/v1/admin/storage/bucket-properties',
           fields: { BucketID: requireString(args, 'bucketId') },

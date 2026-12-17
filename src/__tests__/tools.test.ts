@@ -485,6 +485,82 @@ describe('tool dispatch', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('/api/v1/admin/storage/list-buckets');
   });
 
+  it('rejects CometAPIResponseMessage error envelopes on list_storage_buckets (2xx body)', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ Status: 403, Message: 'Forbidden' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_list_storage_buckets', {}),
+    );
+    expect(result.isError).toBe(true);
+    const output = textOf(result);
+    expect(output).toContain('403');
+    expect(output).toContain('Forbidden');
+    expect(output).not.toMatch(/^\s*\{\s*\}\s*$/);
+  });
+
+  it('rejects CometAPIResponseMessage error envelopes on get_storage_bucket (2xx body)', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    // Case-insensitive field names as Comet may return them.
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ status: 403, message: 'Forbidden' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_get_storage_bucket', { bucketId: 'bucket-1' }),
+    );
+    expect(result.isError).toBe(true);
+    const output = textOf(result);
+    expect(output).toContain('403');
+    expect(output).toContain('Forbidden');
+  });
+
+  it('get_storage_bucket applies single-record projection when all top-level values are objects', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    // A keyed map of objects must not be treated as a bucket dictionary for get.
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        Size: {
+          Size: 4096,
+          MeasureStarted: 1_700_000_100,
+          NestedSecret: 'size-nested-must-drop',
+        },
+        FutureObjectField: {
+          ReadWriteKey: 'future-object-readwrite-must-drop',
+          OrganizationID: 'must-not-become-bucket-entry',
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_get_storage_bucket', { bucketId: 'bucket-1' }),
+    );
+    expect(result.isError).toBeFalsy();
+    const output = textOf(result);
+    expect(JSON.parse(output)).toEqual({
+      Size: {
+        Size: 4096,
+        MeasureStarted: 1_700_000_100,
+      },
+    });
+    expect(output).not.toContain('FutureObjectField');
+    expect(output).not.toContain('future-object-readwrite-must-drop');
+    expect(output).not.toContain('must-not-become-bucket-entry');
+    expect(output).not.toContain('size-nested-must-drop');
+    expect(output).not.toContain('"ReadWriteKey"');
+  });
+
   it('preserves Destinations dictionary keys including __proto__', async () => {
     stubPublicDns();
     lockGatewayMode();
