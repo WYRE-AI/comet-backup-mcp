@@ -259,22 +259,24 @@ function projectBucket(value: unknown): Record<string, unknown> {
 /**
  * Comet may return CometAPIResponseMessage on HTTP 2xx. Detect that before
  * allow-list projection drops Status/Message and turns the failure into `{}`.
- * Field names are matched case-insensitively; Status must be a finite number >= 400.
+ * Field names are matched case-insensitively; Status must be a finite number >= 400
+ * and Message must be present (shape gate only — Message text is never echoed).
  */
 function assertNotCometErrorEnvelope(value: unknown): void {
   if (!isObject(value)) return;
   let status: number | undefined;
-  let message: string | undefined;
+  let hasMessage = false;
   for (const [key, fieldValue] of Object.entries(value)) {
     const normalized = normalizeKey(key);
     if (normalized === 'status' && typeof fieldValue === 'number' && Number.isFinite(fieldValue)) {
       status = fieldValue;
     } else if (normalized === 'message' && typeof fieldValue === 'string') {
-      message = fieldValue;
+      hasMessage = true;
     }
   }
-  if (status !== undefined && status >= 400 && message !== undefined) {
-    throw new CometApiError(`Comet API error (Status ${status}): ${message}`, status);
+  if (status !== undefined && status >= 400 && hasMessage) {
+    // Status only — vendor Message may contain storage credentials (CWE-209).
+    throw new CometApiError(`Comet API error (Status ${status}).`, status);
   }
 }
 

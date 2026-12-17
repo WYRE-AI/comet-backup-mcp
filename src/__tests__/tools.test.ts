@@ -488,8 +488,9 @@ describe('tool dispatch', () => {
   it('rejects CometAPIResponseMessage error envelopes on list_storage_buckets (2xx body)', async () => {
     stubPublicDns();
     lockGatewayMode();
+    const leakyMessage = 'Forbidden; ReadWriteKey=bucket-rw-secret-must-not-leak';
     const fetchMock = vi.fn(async () =>
-      jsonResponse({ Status: 403, Message: 'Forbidden' }),
+      jsonResponse({ Status: 403, Message: leakyMessage }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const toolset = buildToolset(new Set(['read', 'admin']));
@@ -500,7 +501,9 @@ describe('tool dispatch', () => {
     expect(result.isError).toBe(true);
     const output = textOf(result);
     expect(output).toContain('403');
-    expect(output).toContain('Forbidden');
+    expect(output).not.toContain(leakyMessage);
+    expect(output).not.toContain('bucket-rw-secret-must-not-leak');
+    expect(output).not.toContain('Forbidden');
     expect(output).not.toMatch(/^\s*\{\s*\}\s*$/);
   });
 
@@ -508,8 +511,9 @@ describe('tool dispatch', () => {
     stubPublicDns();
     lockGatewayMode();
     // Case-insensitive field names as Comet may return them.
+    const leakyMessage = 'Forbidden; ReadWriteKey=get-bucket-rw-secret-must-not-leak';
     const fetchMock = vi.fn(async () =>
-      jsonResponse({ status: 403, message: 'Forbidden' }),
+      jsonResponse({ status: 403, message: leakyMessage }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const toolset = buildToolset(new Set(['read', 'admin']));
@@ -520,7 +524,9 @@ describe('tool dispatch', () => {
     expect(result.isError).toBe(true);
     const output = textOf(result);
     expect(output).toContain('403');
-    expect(output).toContain('Forbidden');
+    expect(output).not.toContain(leakyMessage);
+    expect(output).not.toContain('get-bucket-rw-secret-must-not-leak');
+    expect(output).not.toContain('Forbidden');
   });
 
   it('get_storage_bucket applies single-record projection when all top-level values are objects', async () => {
