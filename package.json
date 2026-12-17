@@ -1,0 +1,61 @@
+{
+  "name": "@wyre-ai/comet-backup-mcp",
+  "version": "0.1.0",
+  "description": "Read-only MCP server for the Comet Backup Management Console REST API (MSP users, devices, jobs, storage, policies, orgs).",
+  "type": "module",
+  "main": "./dist/index.js",
+  "bin": {
+    "comet-backup-mcp": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "tool-tiers.json"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WYRE-AI/comet-backup-mcp"
+  },
+  "homepage": "https://github.com/WYRE-AI/comet-backup-mcp",
+  "bugs": {
+    "url": "https://github.com/WYRE-AI/comet-backup-mcp/issues"
+  },
+  "scripts": {
+    "build": "tsup",
+    "prebuild": "npm run clean",
+    "dev": "tsup --watch",
+    "start": "node dist/index.js",
+    "start:http": "MCP_TRANSPORT=http node dist/http.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "keywords": [
+    "comet",
+    "comet-backup",
+    "mcp",
+    "model-context-protocol",
+    "bcdr",
+    "backup",
+    "msp"
+  ],
+  "author": "WYRE Technology",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "undici": "^7.16.0"
+  },
+  "devDependencies": {
+    "@semantic-release/changelog": "^6.0.3",
+    "@semantic-release/github": "^12.0.11",
+    "@semantic-release/npm": "^13.2.0",
+    "@types/node": "^22.10.0",
+    "semantic-release": "^25.0.9",
+    "tsup": "^8.5.0",
+    "typescript": "~6.0.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
