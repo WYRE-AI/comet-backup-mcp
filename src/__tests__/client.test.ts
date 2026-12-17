@@ -109,4 +109,37 @@ describe('cometPost', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ Message: `Comet rejected ${FAKE_TOKEN}` }, 401)));
     await expect(cometPost(creds, { path: '/api/v1/admin/list-users' })).rejects.toThrow(/\[REDACTED\]/);
   });
+
+  it('keeps the dispatcher alive until the response body is consumed', async () => {
+    stubPublicDns();
+    const { Agent } = await import('undici');
+    const order: string[] = [];
+    const closeSpy = vi.spyOn(Agent.prototype, 'close').mockImplementation(async () => {
+      order.push('close');
+    });
+    const destroySpy = vi.spyOn(Agent.prototype, 'destroy').mockImplementation(async () => {
+      order.push('destroy');
+    });
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        queueMicrotask(() => {
+          order.push('body');
+          controller.enqueue(new TextEncoder().encode('{"ok":true}'));
+          controller.close();
+        });
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })),
+    );
+
+    await expect(cometPost(creds, { path: '/api/v1/admin/list-users' })).resolves.toEqual({ ok: true });
+    expect(order.indexOf('body')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('close')).toBeGreaterThan(order.indexOf('body'));
+    closeSpy.mockRestore();
+    destroySpy.mockRestore();
+  });
+
 });

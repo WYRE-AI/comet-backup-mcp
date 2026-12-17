@@ -173,10 +173,14 @@ export async function cometPost(creds: CometCredentials, req: CometRequest): Pro
     const { message, cause } = describeConnectFailure(err);
     throw new CometApiError(`${message} (${cause})`);
   } finally {
+    // Body must already be fully consumed by readResult above. Prefer close()
+    // so in-flight work drains; fall back to destroy if close is unavailable.
     try {
-      await pinned.dispatcher.destroy();
+      const agent = pinned.dispatcher as { close?: () => Promise<void>; destroy?: () => Promise<void> };
+      if (typeof agent.close === 'function') await agent.close();
+      else if (typeof agent.destroy === 'function') await agent.destroy();
     } catch {
-      // ignore
+      // ignore teardown failures; never replace the primary vendor error
     }
   }
 }

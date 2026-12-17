@@ -37,6 +37,14 @@ function optionalNumber(args: ToolArgs, key: string): number | undefined {
   return v;
 }
 
+function requireBoolean(args: ToolArgs, key: string): boolean {
+  const v = args[key];
+  if (typeof v !== 'boolean') {
+    throw new ArgumentError(`Missing required boolean argument: ${key}`);
+  }
+  return v;
+}
+
 const SAFE_USER_FIELDS = new Set([
   'userid',
   'user',
@@ -109,6 +117,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Prototype-free dict so keys like "__proto__" become own properties. */
+function emptyDict(): Record<string, unknown> {
+  return Object.create(null) as Record<string, unknown>;
+}
+
 function isPrimitive(value: unknown): value is string | number | boolean | null {
   return value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
@@ -126,8 +139,8 @@ function projectPolicy(value: unknown): unknown {
       isObject(entry) ? projectPolicy(entry) : isPrimitive(entry) ? { PolicyName: entry } : {},
     );
   }
-  if (!isObject(value)) return {};
-  const out: Record<string, unknown> = {};
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
   for (const [key, fieldValue] of Object.entries(value)) {
     const normalized = normalizeKey(key);
     if ((normalized === 'policyname' || normalized === 'groupname') && isPrimitive(fieldValue)) {
@@ -138,8 +151,8 @@ function projectPolicy(value: unknown): unknown {
 }
 
 function projectDestination(value: unknown): Record<string, unknown> {
-  if (!isObject(value)) return {};
-  const out: Record<string, unknown> = {};
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
   for (const [key, fieldValue] of Object.entries(value)) {
     if (!SAFE_DESTINATION_FIELDS.has(normalizeKey(key))) continue;
     const projected = projectPrimitiveValue(fieldValue);
@@ -154,8 +167,8 @@ function projectDestination(value: unknown): Record<string, unknown> {
  */
 function projectDestinations(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((entry) => projectDestination(entry));
-  if (!isObject(value)) return {};
-  const out: Record<string, unknown> = {};
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
   for (const [key, entry] of Object.entries(value)) {
     if (isObject(entry)) out[key] = projectDestination(entry);
   }
@@ -163,8 +176,8 @@ function projectDestinations(value: unknown): unknown {
 }
 
 function projectUserProfile(value: unknown): Record<string, unknown> {
-  if (!isObject(value)) return {};
-  const out: Record<string, unknown> = {};
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
   for (const [key, fieldValue] of Object.entries(value)) {
     const normalized = normalizeKey(key);
     if (normalized === 'user' || normalized === 'targetuser') {
@@ -187,8 +200,8 @@ function projectUserProfile(value: unknown): Record<string, unknown> {
 }
 
 function projectOrganization(value: unknown): Record<string, unknown> {
-  if (!isObject(value)) return {};
-  const out: Record<string, unknown> = {};
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
   for (const [key, fieldValue] of Object.entries(value)) {
     const normalized = normalizeKey(key);
     if (!SAFE_ORGANIZATION_FIELDS.has(normalized)) continue;
@@ -208,12 +221,14 @@ function projectOrganizations(value: unknown): unknown {
 
   const orgKey = Object.keys(value).find((key) => normalizeKey(key) === 'organizations');
   if (orgKey !== undefined) {
-    return { [orgKey]: projectOrganizations(value[orgKey]) };
+    const wrapped = emptyDict();
+    wrapped[orgKey] = projectOrganizations(value[orgKey]);
+    return wrapped;
   }
 
   const entries = Object.entries(value);
   if (entries.length > 0 && entries.every(([, entry]) => isObject(entry))) {
-    const out: Record<string, unknown> = {};
+    const out = emptyDict();
     for (const [key, entry] of entries) {
       out[key] = projectOrganization(entry);
     }
@@ -221,6 +236,59 @@ function projectOrganizations(value: unknown): unknown {
   }
 
   return projectOrganization(value);
+}
+
+/** Top-level GroupPolicy metadata only — never nested UserPolicy. */
+const SAFE_GROUP_POLICY_FIELDS = new Set([
+  'policyid',
+  'id',
+  'name',
+  'policyname',
+  'description',
+  'organizationid',
+  'isdefault',
+  'default',
+  'createdat',
+  'updatedat',
+  'modifiedat',
+]);
+
+function projectGroupPolicy(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
+  for (const [key, fieldValue] of Object.entries(value)) {
+    const normalized = normalizeKey(key);
+    if (!SAFE_GROUP_POLICY_FIELDS.has(normalized)) continue;
+    const projected = projectPrimitiveValue(fieldValue);
+    if (projected !== undefined) out[key] = projected;
+  }
+  return out;
+}
+
+function projectGroupPolicies(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((entry) => projectGroupPolicy(entry));
+  if (!isObject(value)) return emptyDict();
+
+  const policiesKey = Object.keys(value).find((key) => {
+    const n = normalizeKey(key);
+    return n === 'policies' || n === 'grouppolicies';
+  });
+  if (policiesKey !== undefined) {
+    const wrapped = emptyDict();
+    wrapped[policiesKey] = projectGroupPolicies(value[policiesKey]);
+    return wrapped;
+  }
+
+  const entries = Object.entries(value);
+  if (entries.length > 0 && entries.every(([, entry]) => isObject(entry))) {
+    const out = emptyDict();
+    for (const [key, entry] of entries) {
+      out[key] = projectGroupPolicy(entry);
+    }
+    return out;
+  }
+
+  return projectGroupPolicy(value);
 }
 
 /** Tiers from TypeSafe Jev (jev-latest), 2026-12-16 — see tool-tiers.json. */
@@ -268,10 +336,10 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
       Simple: { type: 'boolean', description: 'Return the requested Comet statistics format.' },
     },
     ['Simple'],
-    async (_args, creds) =>
+    async (args, creds) =>
       cometPost(creds, {
         path: '/api/v1/admin/meta/stats',
-        fields: { Simple: true },
+        fields: { Simple: requireBoolean(args, 'Simple') },
       }),
   ),
 
@@ -423,10 +491,11 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
   textTool(
     'comet_backup_list_policies',
     'read',
-    'List policies configured on the Management Console (admin/policies/list).',
+    'List policies configured on the Management Console (admin/policies/list). Returns allow-listed GroupPolicy metadata only; nested UserPolicy is never returned.',
     {},
     [],
-    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/policies/list' }),
+    async (_args, creds) =>
+      projectGroupPolicies(await cometPost(creds, { path: '/api/v1/admin/policies/list' })),
   ),
 
   textTool(

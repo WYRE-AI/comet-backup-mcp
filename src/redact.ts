@@ -13,6 +13,8 @@ const CREDENTIAL_KEYS = new Set([
   'token',
   'sessionkey',
   'readwritekey',
+  'partnerkey',
+  'privatekey',
   'xcometapitoken',
   'xgateway-s2s',
   'xgateways2s',
@@ -37,7 +39,8 @@ function redactValue(value: unknown, extras: readonly (string | undefined)[]): u
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (Array.isArray(value)) return value.map((v) => redactValue(v, extras));
   if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
+    // Prototype-free so keys like "__proto__" stay own properties through redaction.
+    const out = Object.create(null) as Record<string, unknown>;
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       out[k] = isCredentialKey(k) ? REDACTED : redactValue(v, extras);
     }

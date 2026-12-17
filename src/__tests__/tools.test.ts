@@ -279,13 +279,22 @@ describe('tool dispatch', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('truncates large job logs', async () => {
+  it('returns plaintext job logs without JSON parsing and truncates large ones', async () => {
     stubPublicDns();
     lockGatewayMode();
+    const toolset = buildToolset(new Set(['read', 'admin']));
+
+    vi.stubGlobal('fetch', vi.fn(async () => textResponse('Backup completed\n')));
+    const plain = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_get_job_log', { jobId: 'job-1' }),
+    );
+    expect(plain.isError).toBeFalsy();
+    expect(textOf(plain)).toBe('Backup completed\n');
+
     const huge = 'x'.repeat(50_000);
     vi.stubGlobal('fetch', vi.fn(async () => textResponse(huge)));
     process.env.COMET_MAX_JOB_LOG_CHARS = '1000';
-    const toolset = buildToolset(new Set(['read', 'admin']));
     const result = await runWithCredentials(
       { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
       () => toolset.dispatch('comet_backup_get_job_log', { jobId: 'job-1' }),
@@ -293,9 +302,10 @@ describe('tool dispatch', () => {
     delete process.env.COMET_MAX_JOB_LOG_CHARS;
     expect(result.isError).toBeFalsy();
     expect(textOf(result)).toContain('truncated');
+    expect(JSON.parse(textOf(result)).log).toHaveLength(1000);
   });
 
-  it('requires the Simple parameter for server stats', async () => {
+  it('forwards the Simple boolean for server stats', async () => {
     stubPublicDns();
     lockGatewayMode();
     const fetchMock = vi.fn(async () => jsonResponse({ Version: '26.9.0' }));
@@ -308,14 +318,22 @@ describe('tool dispatch', () => {
       Simple: { type: 'boolean' },
     });
 
-    const result = await runWithCredentials(
+    const missing = await runWithCredentials(
       { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
       () => toolset.dispatch('comet_backup_server_stats', {}),
+    );
+    expect(missing.isError).toBe(true);
+    expect(textOf(missing)).toContain('Missing required boolean argument: Simple');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_server_stats', { Simple: false }),
     );
     expect(result.isError).toBeFalsy();
     const call = fetchMock.mock.calls[0] as unknown as [string | URL | Request, RequestInit];
     const body = String(call[1]?.body);
-    expect(body).toContain('Simple=true');
+    expect(body).toContain('Simple=false');
   });
 
   it('rejects non-number date arguments before calling Comet', async () => {
@@ -337,14 +355,17 @@ describe('tool dispatch', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('redacts storage bucket credentials from responses', async () => {
+  it('redacts storage bucket ReadWriteKey independently of connection secrets', async () => {
     stubPublicDns();
     lockGatewayMode();
+    const bucketKey = 'bucket-readwrite-key-distinct-from-connection-token';
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         BucketID: 'bucket-1',
-        ReadWriteKey: FAKE_TOKEN,
+        ReadWriteKey: bucketKey,
         ReadWriteKeyFormat: 'AES-256-GCM',
+        PartnerKey: 'org-partner-key-should-redact',
+        PrivateKey: 'org-private-key-should-redact',
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
@@ -355,7 +376,107 @@ describe('tool dispatch', () => {
     );
 
     expect(result.isError).toBeFalsy();
-    expect(textOf(result)).not.toContain(FAKE_TOKEN);
-    expect(textOf(result)).toContain('[REDACTED]');
+    const output = textOf(result);
+    expect(output).not.toContain(bucketKey);
+    expect(output).not.toContain('org-partner-key-should-redact');
+    expect(output).not.toContain('org-private-key-should-redact');
+    expect(output).toContain('[REDACTED]');
+    expect(output).toContain('AES-256-GCM');
+    expect(output).toContain('bucket-1');
+  });
+
+  it('preserves Destinations dictionary keys including __proto__', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const destinations = Object.create(null) as Record<string, unknown>;
+    destinations['__proto__'] = {
+      Description: 'Proto vault',
+      DestinationType: 1,
+      Name: 'proto-named',
+      AZBAccountKey: 'must-not-leak',
+    };
+    destinations['guid-normal'] = {
+      Description: 'Normal vault',
+      DestinationType: 2,
+      Name: 'normal',
+    };
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        User: {
+          Username: 'comet-user',
+          Destinations: destinations,
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_get_user', { username: 'comet-user' }),
+    );
+    expect(result.isError).toBeFalsy();
+    const output = textOf(result);
+    // JSON.parse drops "__proto__"; assert on the serialized allow-listed payload.
+    expect(output).toContain('"__proto__"');
+    expect(output).toContain('Proto vault');
+    expect(output).toContain('proto-named');
+    expect(output).toContain('guid-normal');
+    expect(output).toContain('Normal vault');
+    expect(output).not.toContain('must-not-leak');
+    expect(output).not.toContain('AZBAccountKey');
+  });
+
+  it('projects list_policies through an allow-list and drops UserPolicy', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        'policy-guid-1': {
+          PolicyID: 'policy-guid-1',
+          Name: 'Daily backups',
+          Description: 'Nightly MSP policy',
+          OrganizationID: 'org-1',
+          IsDefault: true,
+          CreatedAt: '2026-01-01T00:00:00Z',
+          UpdatedAt: '2026-02-01T00:00:00Z',
+          UserPolicy: {
+            Password: 'policy-password-secret',
+            TOTPKey: 'policy-totp-secret',
+            Nested: { Token: 'policy-token-secret' },
+          },
+          UnknownBlob: { Secret: 'policy-unknown-secret' },
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_list_policies', {}),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(textOf(result))).toEqual({
+      'policy-guid-1': {
+        PolicyID: 'policy-guid-1',
+        Name: 'Daily backups',
+        Description: 'Nightly MSP policy',
+        OrganizationID: 'org-1',
+        IsDefault: true,
+        CreatedAt: '2026-01-01T00:00:00Z',
+        UpdatedAt: '2026-02-01T00:00:00Z',
+      },
+    });
+    const output = textOf(result);
+    for (const secret of [
+      'policy-password-secret',
+      'policy-totp-secret',
+      'policy-token-secret',
+      'policy-unknown-secret',
+    ]) {
+      expect(output).not.toContain(secret);
+    }
+    for (const key of ['UserPolicy', 'UnknownBlob', 'Password', 'TOTPKey']) {
+      expect(output).not.toContain(key);
+    }
   });
 });
