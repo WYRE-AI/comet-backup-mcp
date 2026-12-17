@@ -57,9 +57,9 @@ Never log credentials or `CONDUIT_S2S_SECRET`.
 | `comet_backup_list_storage_buckets` | read | `admin/storage/list-buckets` |
 | `comet_backup_get_storage_bucket` | read | `admin/storage/bucket-properties` |
 | `comet_backup_list_policies` | read | `admin/policies/list` |
-| `comet_backup_list_organizations` | read | `admin/organization/list` |
+| `comet_backup_list_organizations` | admin | `admin/organization/list` |
 
-Tool tier classifications for Conduit live in `tool-tiers.json` (TypeSafe **jev-latest**, classified 2026-12-16). Runtime `ToolDef.tier` matches that file: 11 `read`, 3 `admin` (`list_users`, `get_user`, `get_job_log`).
+Tool tier classifications for Conduit live in `tool-tiers.json` (TypeSafe **jev-latest**, classified 2026-12-16). Runtime `ToolDef.tier` matches that file: 10 `read`, 0 `write`, 4 `admin` (`list_users`, `get_user`, `get_job_log`, `list_organizations`).
 
 ## Local development
 

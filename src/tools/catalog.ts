@@ -8,7 +8,7 @@
  */
 import { cometPost } from '../client.js';
 import { maxJobLogChars, type ToolTier } from '../config.js';
-import { ArgumentError } from '../types.js';
+import { ArgumentError, CometApiError } from '../types.js';
 import type { ToolArgs, ToolDef } from './types.js';
 
 function requireString(args: ToolArgs, key: string): string {
@@ -107,6 +107,24 @@ const SAFE_ORGANIZATION_FIELDS = new Set([
   'totaldevices',
   'destinationcount',
   'totaldestinations',
+]);
+
+/**
+ * Safe BucketProperties fields only — never ReadWriteKey or unknown secret-bearing
+ * fields. SizeMeasurement is projected separately (non-secret counters only).
+ */
+const SAFE_BUCKET_FIELDS = new Set([
+  'bucketid',
+  'id',
+  'organizationid',
+  'createtime',
+  'readwritekeyformat',
+]);
+
+const SAFE_SIZE_MEASUREMENT_FIELDS = new Set([
+  'size',
+  'measurestarted',
+  'measurecompleted',
 ]);
 
 function normalizeKey(key: string): string {
@@ -209,6 +227,94 @@ function projectOrganization(value: unknown): Record<string, unknown> {
     if (projected !== undefined) out[key] = projected;
   }
   return out;
+}
+
+function projectSizeMeasurement(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
+  for (const [key, fieldValue] of Object.entries(value)) {
+    if (!SAFE_SIZE_MEASUREMENT_FIELDS.has(normalizeKey(key))) continue;
+    const projected = projectPrimitiveValue(fieldValue);
+    if (projected !== undefined) out[key] = projected;
+  }
+  return out;
+}
+
+function projectBucket(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) return emptyDict();
+  const out = emptyDict();
+  for (const [key, fieldValue] of Object.entries(value)) {
+    const normalized = normalizeKey(key);
+    if (normalized === 'size') {
+      out[key] = projectSizeMeasurement(fieldValue);
+      continue;
+    }
+    if (!SAFE_BUCKET_FIELDS.has(normalized)) continue;
+    const projected = projectPrimitiveValue(fieldValue);
+    if (projected !== undefined) out[key] = projected;
+  }
+  return out;
+}
+
+/**
+ * Comet may return CometAPIResponseMessage on HTTP 2xx. Detect that before
+ * allow-list projection drops Status/Message and turns the failure into `{}`.
+ * Field names are matched case-insensitively; Status must be a finite number >= 400
+ * and Message must be present (shape gate only — Message text is never echoed).
+ */
+function assertNotCometErrorEnvelope(value: unknown): void {
+  if (!isObject(value)) return;
+  let status: number | undefined;
+  let hasMessage = false;
+  for (const [key, fieldValue] of Object.entries(value)) {
+    const normalized = normalizeKey(key);
+    if (normalized === 'status' && typeof fieldValue === 'number' && Number.isFinite(fieldValue)) {
+      status = fieldValue;
+    } else if (normalized === 'message' && typeof fieldValue === 'string') {
+      hasMessage = true;
+    }
+  }
+  if (status !== undefined && status >= 400 && hasMessage) {
+    // Status only — vendor Message may contain storage credentials (CWE-209).
+    throw new CometApiError(`Comet API error (Status ${status}).`, status);
+  }
+}
+
+/** storage/bucket-properties → always a single BucketProperties object. */
+function projectBucketProperties(value: unknown): Record<string, unknown> {
+  assertNotCometErrorEnvelope(value);
+  return projectBucket(value);
+}
+
+/**
+ * storage/list-buckets → Dictionary<string, BucketProperties> (or wrapper/array).
+ * Project every bucket; drop unlisted / secret-bearing fields by default.
+ */
+function projectBuckets(value: unknown): unknown {
+  assertNotCometErrorEnvelope(value);
+  if (Array.isArray(value)) return value.map((entry) => projectBucket(entry));
+  if (!isObject(value)) return emptyDict();
+
+  const bucketsKey = Object.keys(value).find((key) => {
+    const n = normalizeKey(key);
+    return n === 'buckets' || n === 'storagebuckets';
+  });
+  if (bucketsKey !== undefined) {
+    const wrapped = emptyDict();
+    wrapped[bucketsKey] = projectBuckets(value[bucketsKey]);
+    return wrapped;
+  }
+
+  const entries = Object.entries(value);
+  if (entries.length > 0 && entries.every(([, entry]) => isObject(entry))) {
+    const out = emptyDict();
+    for (const [key, entry] of entries) {
+      out[key] = projectBucket(entry);
+    }
+    return out;
+  }
+
+  return projectBucket(value);
 }
 
 /**
@@ -473,25 +579,28 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
   textTool(
     'comet_backup_list_storage_buckets',
     'read',
-    'List storage buckets on the Management Console (admin/storage/list-buckets).',
+    'List storage buckets on the Management Console (admin/storage/list-buckets). Returns allow-listed BucketProperties metadata only; ReadWriteKey and unknown fields are never returned.',
     {},
     [],
-    async (_args, creds) => cometPost(creds, { path: '/api/v1/admin/storage/list-buckets' }),
+    async (_args, creds) =>
+      projectBuckets(await cometPost(creds, { path: '/api/v1/admin/storage/list-buckets' })),
   ),
 
   textTool(
     'comet_backup_get_storage_bucket',
     'read',
-    'Get properties for a storage bucket (admin/storage/bucket-properties).',
+    'Get properties for a storage bucket (admin/storage/bucket-properties). Returns allow-listed BucketProperties metadata only; ReadWriteKey and unknown fields are never returned.',
     {
       bucketId: { type: 'string', description: 'Storage bucket identifier (BucketID).' },
     },
     ['bucketId'],
     async (args, creds) =>
-      cometPost(creds, {
-        path: '/api/v1/admin/storage/bucket-properties',
-        fields: { BucketID: requireString(args, 'bucketId') },
-      }),
+      projectBucketProperties(
+        await cometPost(creds, {
+          path: '/api/v1/admin/storage/bucket-properties',
+          fields: { BucketID: requireString(args, 'bucketId') },
+        }),
+      ),
   ),
 
   textTool(
@@ -506,8 +615,8 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
 
   textTool(
     'comet_backup_list_organizations',
-    'read',
-    'List organizations (MSP multi-tenant) on the Management Console (admin/organization/list). Requires Auth Role / multi-tenant support.',
+    'admin',
+    'List organizations (MSP multi-tenant) on the Management Console (admin/organization/list). Requires Auth Role / multi-tenant support. Projects allow-listed Organization metadata only.',
     {
       organizationId: {
         type: 'string',

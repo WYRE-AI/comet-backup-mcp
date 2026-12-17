@@ -40,13 +40,23 @@ describe('Jev tool tiers', () => {
     }
   });
 
-  it('records the low-confidence admin ratings for list_users and get_user', () => {
+  it('records admin ratings including list_organizations (Conduit parity)', () => {
     const listUsers = file.tools.find((t) => t.name === 'comet_backup_list_users');
     const getUser = file.tools.find((t) => t.name === 'comet_backup_get_user');
     const getLog = file.tools.find((t) => t.name === 'comet_backup_get_job_log');
+    const listOrgs = file.tools.find((t) => t.name === 'comet_backup_list_organizations');
     expect(listUsers).toMatchObject({ tier: 'admin', confidence: 0.35 });
     expect(getUser).toMatchObject({ tier: 'admin', confidence: 0.3 });
     expect(getLog?.tier).toBe('admin');
+    expect(listOrgs?.tier).toBe('admin');
+    const byTier = file.tools.reduce(
+      (acc, t) => {
+        acc[t.tier] = (acc[t.tier] ?? 0) + 1;
+        return acc;
+      },
+      {} as Record<string, number>,
+    );
+    expect(byTier).toEqual({ read: 10, admin: 4 });
   });
 
   it('exposes read and admin tiers; defaults enable both', () => {
@@ -62,8 +72,9 @@ describe('Jev tool tiers', () => {
     expect(tools).not.toContain('comet_backup_list_users');
     expect(tools).not.toContain('comet_backup_get_user');
     expect(tools).not.toContain('comet_backup_get_job_log');
+    expect(tools).not.toContain('comet_backup_list_organizations');
     expect(tools).toContain('comet_backup_server_info');
-    expect(tools).toHaveLength(11);
+    expect(tools).toHaveLength(10);
   });
 
   it('header can only narrow', () => {
