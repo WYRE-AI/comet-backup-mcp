@@ -44,17 +44,21 @@ const SAFE_USER_FIELDS = new Set([
   'username',
   'emailaddress',
   'email',
+  'emails',
   'accountname',
   'displayname',
   'status',
   'isenabled',
   'enabled',
+  'issuspended',
   'createdat',
   'updatedat',
   'lastloginat',
   'accountid',
   'customerid',
   'organizationid',
+  'groupid',
+  'policyid',
   'userstatus',
   'accountstatus',
   'totalusers',
@@ -75,8 +79,26 @@ const SAFE_DESTINATION_FIELDS = new Set([
   'bucketid',
   'name',
   'displayname',
+  'description',
   'type',
+  'destinationtype',
   'provider',
+]);
+
+/** Safe Organization fields only — never PSAConfigs, Email, Webhooks, RemoteStorage. */
+const SAFE_ORGANIZATION_FIELDS = new Set([
+  'organizationid',
+  'id',
+  'name',
+  'displayname',
+  'hosts',
+  'issuspended',
+  'usercount',
+  'devicecount',
+  'totalusers',
+  'totaldevices',
+  'destinationcount',
+  'totaldestinations',
 ]);
 
 function normalizeKey(key: string): string {
@@ -87,35 +109,57 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isPrimitive(value: unknown): value is string | number | boolean | null {
+  return value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+}
+
+/** Allow-listed scalars (and arrays of scalars). Objects are dropped. */
+function projectPrimitiveValue(value: unknown): unknown {
+  if (isPrimitive(value)) return value;
+  if (Array.isArray(value)) return value.filter(isPrimitive);
+  return undefined;
+}
+
 function projectPolicy(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map((entry) =>
-      isObject(entry) ? projectPolicy(entry) : { PolicyName: entry },
+      isObject(entry) ? projectPolicy(entry) : isPrimitive(entry) ? { PolicyName: entry } : {},
     );
   }
   if (!isObject(value)) return {};
   const out: Record<string, unknown> = {};
   for (const [key, fieldValue] of Object.entries(value)) {
-    if (normalizeKey(key) === 'policyname' || normalizeKey(key) === 'groupname') {
+    const normalized = normalizeKey(key);
+    if ((normalized === 'policyname' || normalized === 'groupname') && isPrimitive(fieldValue)) {
       out[key] = fieldValue;
     }
   }
   return out;
 }
 
-function projectDestination(value: unknown): unknown {
-  if (Array.isArray(value)) return value.flatMap((entry) => (isObject(entry) ? [projectDestination(entry)] : []));
+function projectDestination(value: unknown): Record<string, unknown> {
   if (!isObject(value)) return {};
   const out: Record<string, unknown> = {};
   for (const [key, fieldValue] of Object.entries(value)) {
-    if (SAFE_DESTINATION_FIELDS.has(normalizeKey(key))) out[key] = fieldValue;
+    if (!SAFE_DESTINATION_FIELDS.has(normalizeKey(key))) continue;
+    const projected = projectPrimitiveValue(fieldValue);
+    if (projected !== undefined) out[key] = projected;
   }
   return out;
 }
 
+/**
+ * Comet Destinations is a dictionary keyed by GUID (DestinationConfig values).
+ * Arrays are accepted for defensive compatibility.
+ */
 function projectDestinations(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(projectDestination);
-  return projectDestination(value);
+  if (Array.isArray(value)) return value.map((entry) => projectDestination(entry));
+  if (!isObject(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (isObject(entry)) out[key] = projectDestination(entry);
+  }
+  return out;
 }
 
 function projectUserProfile(value: unknown): Record<string, unknown> {
@@ -125,16 +169,58 @@ function projectUserProfile(value: unknown): Record<string, unknown> {
     const normalized = normalizeKey(key);
     if (normalized === 'user' || normalized === 'targetuser') {
       out[key] = projectUserProfile(fieldValue);
-    } else if (SAFE_USER_FIELDS.has(normalized)) {
-      out[key] =
-        normalized === 'policies' || normalized === 'groups' || normalized === 'policynames' || normalized === 'groupnames'
-          ? projectPolicy(fieldValue)
-          : fieldValue;
     } else if (normalized === 'destinations' || normalized === 'destination') {
       out[key] = projectDestinations(fieldValue);
+    } else if (
+      normalized === 'policies' ||
+      normalized === 'groups' ||
+      normalized === 'policynames' ||
+      normalized === 'groupnames'
+    ) {
+      out[key] = projectPolicy(fieldValue);
+    } else if (SAFE_USER_FIELDS.has(normalized)) {
+      const projected = projectPrimitiveValue(fieldValue);
+      if (projected !== undefined) out[key] = projected;
     }
   }
   return out;
+}
+
+function projectOrganization(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, fieldValue] of Object.entries(value)) {
+    const normalized = normalizeKey(key);
+    if (!SAFE_ORGANIZATION_FIELDS.has(normalized)) continue;
+    const projected = projectPrimitiveValue(fieldValue);
+    if (projected !== undefined) out[key] = projected;
+  }
+  return out;
+}
+
+/**
+ * organization/list may return a GUID-keyed dictionary, an array, or a wrapper
+ * object with an Organizations field. Project every Organization; drop the rest.
+ */
+function projectOrganizations(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((entry) => projectOrganization(entry));
+  if (!isObject(value)) return {};
+
+  const orgKey = Object.keys(value).find((key) => normalizeKey(key) === 'organizations');
+  if (orgKey !== undefined) {
+    return { [orgKey]: projectOrganizations(value[orgKey]) };
+  }
+
+  const entries = Object.entries(value);
+  if (entries.length > 0 && entries.every(([, entry]) => isObject(entry))) {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of entries) {
+      out[key] = projectOrganization(entry);
+    }
+    return out;
+  }
+
+  return projectOrganization(value);
 }
 
 /** Tiers from TypeSafe Jev (jev-latest), 2026-12-16 — see tool-tiers.json. */
@@ -201,7 +287,7 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
   textTool(
     'comet_backup_get_user',
     'admin',
-    'Get a Comet Backup user profile, including safe destination metadata (admin/get-user-profile).',
+    'Get a Comet Backup user profile with allow-listed destination metadata (admin/get-user-profile). Storage vault credentials are never returned.',
     {
       username: { type: 'string', description: 'Target Comet username (TargetUser).' },
     },
@@ -356,10 +442,12 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
     [],
     async (args, creds) => {
       const organizationId = optionalString(args, 'organizationId');
-      return cometPost(creds, {
-        path: '/api/v1/admin/organization/list',
-        fields: organizationId ? { OrganizationID: organizationId } : {},
-      });
+      return projectOrganizations(
+        await cometPost(creds, {
+          path: '/api/v1/admin/organization/list',
+          fields: organizationId ? { OrganizationID: organizationId } : {},
+        }),
+      );
     },
   ),
 ];

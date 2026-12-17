@@ -37,45 +37,48 @@ describe('tool catalog', () => {
 });
 
 describe('tool dispatch', () => {
-  it('projects get_user responses through a safe allow-list', async () => {
+  it('projects get_user Destinations as a GUID-keyed dictionary through the allow-list', async () => {
     stubPublicDns();
     lockGatewayMode();
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         User: {
-          UserId: 'user-1',
           Username: 'comet-user',
-          EmailAddress: 'comet-user@example.com',
+          Emails: ['comet-user@example.com', 'ops@example.com'],
+          IsSuspended: false,
+          GroupID: 'group-1',
+          PolicyID: 'policy-1',
           AccountName: 'Acme',
-          Status: 'Active',
-          IsEnabled: true,
-          CreatedAt: '2026-01-01T00:00:00Z',
-          UserCount: 42,
-          DestinationCount: 2,
-          Policies: [{ PolicyName: 'daily', GroupName: 'production' }],
-          Destinations: [
-            {
-              DestinationId: 'destination-1',
+          Policies: [{ PolicyName: 'daily', GroupName: 'production', Secrets: { Nested: 'policy-secret' } }],
+          Destinations: {
+            'guid-vault-aws': {
+              Description: 'Acme AWS vault',
+              DestinationType: 1003,
               Name: 'Acme AWS',
               Type: 'S3',
               AZBAccountKey: 'azb-secret-value',
               CometBucketKey: 'comet-secret-value',
               EncryptedEncryptionKey: 'encrypted-secret-value',
-              ConnectWisePrivateKey: 'connectwise-secret-value',
+              PrivateKey: 'connectwise-secret-value',
               TOTPKey: 'totp-secret-value',
               UnknownSecret: 'unknown-secret-value',
+              // Allow-listed name holding an object must be dropped (primitives only).
+              Provider: { NestedSecret: 'provider-object-secret' },
             },
-            {
-              DestinationId: 'destination-2',
+            'guid-vault-b2': {
+              Description: 'Acme B2 vault',
+              DestinationType: 1006,
               Name: 'Acme B2',
               Type: 'B2',
-              B2Key: 'b2-secret-value',
+              Key: 'b2-secret-value',
               AppKey: 'app-secret-value',
               BucketKey: 'bucket-secret-value',
             },
-          ],
+          },
           AccountKey: 'account-secret-value',
           RawSecrets: { Hidden: 'raw-secret-value' },
+          // Allow-listed name holding an object must be dropped.
+          Status: { Nested: 'status-object-secret' },
         },
       }),
     );
@@ -88,6 +91,27 @@ describe('tool dispatch', () => {
 
     const output = textOf(result);
     expect(result.isError).toBeFalsy();
+    const projected = JSON.parse(output) as {
+      User: {
+        Destinations: Record<string, Record<string, unknown>>;
+        Status?: unknown;
+      };
+    };
+    expect(projected.User.Destinations).toEqual({
+      'guid-vault-aws': {
+        Description: 'Acme AWS vault',
+        DestinationType: 1003,
+        Name: 'Acme AWS',
+        Type: 'S3',
+      },
+      'guid-vault-b2': {
+        Description: 'Acme B2 vault',
+        DestinationType: 1006,
+        Name: 'Acme B2',
+        Type: 'B2',
+      },
+    });
+    expect(projected.User.Status).toBeUndefined();
     for (const secret of [
       'azb-secret-value',
       'comet-secret-value',
@@ -100,39 +124,121 @@ describe('tool dispatch', () => {
       'account-secret-value',
       'raw-secret-value',
       'unknown-secret-value',
+      'provider-object-secret',
+      'status-object-secret',
+      'policy-secret',
     ]) {
       expect(output).not.toContain(secret);
     }
     for (const secretKey of [
       'AZBAccountKey',
-      'B2Key',
+      'Key',
       'AppKey',
       'CometBucketKey',
       'EncryptedEncryptionKey',
-      'ConnectWisePrivateKey',
+      'PrivateKey',
       'TOTPKey',
       'AccountKey',
       'UnknownSecret',
       'RawSecrets',
+      'NestedSecret',
     ]) {
       expect(output).not.toContain(secretKey);
     }
     expect(output).toContain('comet-user');
     expect(output).toContain('comet-user@example.com');
-    expect(output).toContain('Acme');
-    expect(output).toContain('Active');
-    expect(output).toContain('true');
-    expect(output).toContain('2026-01-01T00:00:00Z');
-    expect(output).toContain('UserCount');
-    expect(output).toContain('DestinationCount');
+    expect(output).toContain('ops@example.com');
+    expect(output).toContain('group-1');
+    expect(output).toContain('policy-1');
     expect(output).toContain('daily');
     expect(output).toContain('production');
-    expect(output).toContain('destination-1');
-    expect(output).toContain('Acme AWS');
-    expect(output).toContain('S3');
-    expect(output).toContain('destination-2');
-    expect(output).toContain('Acme B2');
-    expect(output).toContain('B2');
+    expect(output).toContain('guid-vault-aws');
+    expect(output).toContain('guid-vault-b2');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('projects list_organizations through an allow-list that drops PSA credentials', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        'org-guid-1': {
+          OrganizationID: 'org-guid-1',
+          Name: 'Acme MSP',
+          Hosts: ['acme.example.com', 'backup.acme.example.com'],
+          IsSuspended: false,
+          DeviceCount: 34,
+          // Allow-listed name holding an object must be dropped (primitives only).
+          UserCount: { Nested: 'should-drop-object-on-allowlisted-name' },
+          PSAConfigs: [
+            {
+              PartnerKey: 'psa-partner-key-secret',
+              ConnectWise: { PrivateKey: 'cw-private-key-secret', Company: 'Acme' },
+              CustomHeaders: {
+                Authorization: 'Bearer psa-header-secret',
+                'X-Api-Key': 'custom-header-secret',
+              },
+              NinjaOne: { ClientSecret: 'ninja-client-secret', RefreshToken: 'ninja-refresh-secret' },
+            },
+          ],
+          Email: {
+            SMTPPassword: 'smtp-password-secret',
+            FromAddress: 'noreply@acme.example.com',
+          },
+          WebhookOptions: {
+            Headers: { Authorization: 'Bearer webhook-secret' },
+            URL: 'https://hooks.example.com/comet',
+          },
+          RemoteStorage: [{ Password: 'remote-storage-secret', Path: '/vaults' }],
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_list_organizations', {}),
+    );
+
+    const output = textOf(result);
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(output)).toEqual({
+      'org-guid-1': {
+        OrganizationID: 'org-guid-1',
+        Name: 'Acme MSP',
+        Hosts: ['acme.example.com', 'backup.acme.example.com'],
+        IsSuspended: false,
+        DeviceCount: 34,
+      },
+    });
+    for (const secret of [
+      'psa-partner-key-secret',
+      'cw-private-key-secret',
+      'psa-header-secret',
+      'custom-header-secret',
+      'ninja-client-secret',
+      'ninja-refresh-secret',
+      'smtp-password-secret',
+      'webhook-secret',
+      'remote-storage-secret',
+      'should-drop-object-on-allowlisted-name',
+    ]) {
+      expect(output).not.toContain(secret);
+    }
+    for (const secretKey of [
+      'PSAConfigs',
+      'PartnerKey',
+      'PrivateKey',
+      'CustomHeaders',
+      'ClientSecret',
+      'RefreshToken',
+      'SMTPPassword',
+      'WebhookOptions',
+      'RemoteStorage',
+      'UserCount',
+    ]) {
+      expect(output).not.toContain(secretKey);
+    }
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
