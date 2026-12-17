@@ -20,6 +20,6 @@
     { "name": "comet_backup_list_storage_buckets", "tier": "read", "endpoint": "POST /api/v1/admin/storage/list-buckets" },
     { "name": "comet_backup_get_storage_bucket", "tier": "read", "endpoint": "POST /api/v1/admin/storage/bucket-properties" },
     { "name": "comet_backup_list_policies", "tier": "read", "endpoint": "POST /api/v1/admin/policies/list" },
-    { "name": "comet_backup_list_organizations", "tier": "read", "endpoint": "POST /api/v1/admin/organization/list" }
+    { "name": "comet_backup_list_organizations", "tier": "admin", "endpoint": "POST /api/v1/admin/organization/list" }
   ]
 }

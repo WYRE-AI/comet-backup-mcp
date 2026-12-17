@@ -26,6 +26,7 @@ describe('tool catalog', () => {
       'comet_backup_list_users',
       'comet_backup_get_user',
       'comet_backup_get_job_log',
+      'comet_backup_list_organizations',
     ]);
     for (const def of ALL_TOOL_DEFS) {
       expect(admin.has(def.tool.name) ? 'admin' : 'read').toBe(def.tier);
@@ -355,17 +356,29 @@ describe('tool dispatch', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('redacts storage bucket ReadWriteKey independently of connection secrets', async () => {
+  it('projects get_storage_bucket through an allow-list that drops ReadWriteKey and unknown fields', async () => {
     stubPublicDns();
     lockGatewayMode();
     const bucketKey = 'bucket-readwrite-key-distinct-from-connection-token';
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         BucketID: 'bucket-1',
+        OrganizationID: 'org-1',
+        CreateTime: 1_700_000_000,
         ReadWriteKey: bucketKey,
-        ReadWriteKeyFormat: 'AES-256-GCM',
-        PartnerKey: 'org-partner-key-should-redact',
-        PrivateKey: 'org-private-key-should-redact',
+        ReadWriteKeyFormat: 1,
+        Size: {
+          Size: 4096,
+          MeasureStarted: 1_700_000_100,
+          MeasureCompleted: 1_700_000_200,
+          NestedSecret: 'size-nested-secret',
+        },
+        PartnerKey: 'org-partner-key-should-drop',
+        PrivateKey: 'org-private-key-should-drop',
+        AccessToken: 'access-token-should-drop',
+        SessionPassword: 'session-password-should-drop',
+        FutureUnknownField: 'future-unknown-should-drop',
+        MysteryBlob: { Secret: 'mystery-blob-secret' },
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
@@ -377,12 +390,99 @@ describe('tool dispatch', () => {
 
     expect(result.isError).toBeFalsy();
     const output = textOf(result);
-    expect(output).not.toContain(bucketKey);
-    expect(output).not.toContain('org-partner-key-should-redact');
-    expect(output).not.toContain('org-private-key-should-redact');
-    expect(output).toContain('[REDACTED]');
-    expect(output).toContain('AES-256-GCM');
-    expect(output).toContain('bucket-1');
+    expect(JSON.parse(output)).toEqual({
+      BucketID: 'bucket-1',
+      OrganizationID: 'org-1',
+      CreateTime: 1_700_000_000,
+      ReadWriteKeyFormat: 1,
+      Size: {
+        Size: 4096,
+        MeasureStarted: 1_700_000_100,
+        MeasureCompleted: 1_700_000_200,
+      },
+    });
+    for (const secret of [
+      bucketKey,
+      'org-partner-key-should-drop',
+      'org-private-key-should-drop',
+      'access-token-should-drop',
+      'session-password-should-drop',
+      'future-unknown-should-drop',
+      'mystery-blob-secret',
+      'size-nested-secret',
+    ]) {
+      expect(output).not.toContain(secret);
+    }
+    // Quote the ReadWriteKey key so ReadWriteKeyFormat (allow-listed) is not a false positive.
+    expect(output).not.toContain('"ReadWriteKey"');
+    for (const secretKey of [
+      'PartnerKey',
+      'PrivateKey',
+      'AccessToken',
+      'SessionPassword',
+      'FutureUnknownField',
+      'MysteryBlob',
+      'NestedSecret',
+    ]) {
+      expect(output).not.toContain(secretKey);
+    }
+  });
+
+  it('projects list_storage_buckets dictionary entries through the same allow-list', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        'bucket-guid-1': {
+          OrganizationID: 'org-1',
+          CreateTime: 1_700_000_000,
+          ReadWriteKey: 'list-bucket-readwrite-secret',
+          ReadWriteKeyFormat: 2,
+          ApiKey: 'list-bucket-api-key-secret',
+          UnknownExtra: 'list-bucket-unknown-secret',
+        },
+        'bucket-guid-2': {
+          OrganizationID: 'org-2',
+          CreateTime: 1_700_000_500,
+          ReadWriteKey: 'second-bucket-readwrite-secret',
+          ClientSecret: 'list-bucket-client-secret',
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_list_storage_buckets', {}),
+    );
+
+    expect(result.isError).toBeFalsy();
+    const output = textOf(result);
+    expect(JSON.parse(output)).toEqual({
+      'bucket-guid-1': {
+        OrganizationID: 'org-1',
+        CreateTime: 1_700_000_000,
+        ReadWriteKeyFormat: 2,
+      },
+      'bucket-guid-2': {
+        OrganizationID: 'org-2',
+        CreateTime: 1_700_000_500,
+      },
+    });
+    for (const secret of [
+      'list-bucket-readwrite-secret',
+      'list-bucket-api-key-secret',
+      'list-bucket-unknown-secret',
+      'second-bucket-readwrite-secret',
+      'list-bucket-client-secret',
+    ]) {
+      expect(output).not.toContain(secret);
+    }
+    expect(output).not.toContain('"ReadWriteKey"');
+    for (const secretKey of ['ApiKey', 'UnknownExtra', 'ClientSecret']) {
+      expect(output).not.toContain(secretKey);
+    }
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/v1/admin/storage/list-buckets');
   });
 
   it('preserves Destinations dictionary keys including __proto__', async () => {
