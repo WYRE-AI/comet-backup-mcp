@@ -431,7 +431,7 @@ describe('tool dispatch', () => {
   it('projects list_storage_buckets dictionary entries through the same allow-list', async () => {
     stubPublicDns();
     lockGatewayMode();
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       jsonResponse({
         'bucket-guid-1': {
           OrganizationID: 'org-1',
