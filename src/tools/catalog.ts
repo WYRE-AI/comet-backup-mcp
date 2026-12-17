@@ -268,7 +268,7 @@ function projectGroupPolicy(value: unknown): Record<string, unknown> {
 
 function projectGroupPolicies(value: unknown): unknown {
   if (Array.isArray(value)) {
-    return value.flatMap((entry) => {
+    return value.flatMap((entry): unknown[] => {
       if (typeof entry === 'string') return [entry];
       if (isObject(entry)) return [projectGroupPolicy(entry)];
       return [];

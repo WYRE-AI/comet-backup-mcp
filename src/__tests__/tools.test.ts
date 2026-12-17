@@ -448,7 +448,8 @@ describe('tool dispatch', () => {
       'policy-guid-1': 'Daily backups',
       'policy-guid-2': 'Weekly backups',
     });
-    expect(fetchMock.mock.calls[0]?.[0]?.toString()).toContain('/api/v1/admin/policies/list');
+    const call = fetchMock.mock.calls[0] as unknown as [string | URL | Request, RequestInit];
+    expect(String(call[0])).toContain('/api/v1/admin/policies/list');
   });
 
   it('projects list_policies GroupPolicy objects through an allow-list and drops Policy/UserPolicy', async () => {
