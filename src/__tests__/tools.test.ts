@@ -37,6 +37,105 @@ describe('tool catalog', () => {
 });
 
 describe('tool dispatch', () => {
+  it('projects get_user responses through a safe allow-list', async () => {
+    stubPublicDns();
+    lockGatewayMode();
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        User: {
+          UserId: 'user-1',
+          Username: 'comet-user',
+          EmailAddress: 'comet-user@example.com',
+          AccountName: 'Acme',
+          Status: 'Active',
+          IsEnabled: true,
+          CreatedAt: '2026-01-01T00:00:00Z',
+          UserCount: 42,
+          DestinationCount: 2,
+          Policies: [{ PolicyName: 'daily', GroupName: 'production' }],
+          Destinations: [
+            {
+              DestinationId: 'destination-1',
+              Name: 'Acme AWS',
+              Type: 'S3',
+              AZBAccountKey: 'azb-secret-value',
+              CometBucketKey: 'comet-secret-value',
+              EncryptedEncryptionKey: 'encrypted-secret-value',
+              ConnectWisePrivateKey: 'connectwise-secret-value',
+              TOTPKey: 'totp-secret-value',
+              UnknownSecret: 'unknown-secret-value',
+            },
+            {
+              DestinationId: 'destination-2',
+              Name: 'Acme B2',
+              Type: 'B2',
+              B2Key: 'b2-secret-value',
+              AppKey: 'app-secret-value',
+              BucketKey: 'bucket-secret-value',
+            },
+          ],
+          AccountKey: 'account-secret-value',
+          RawSecrets: { Hidden: 'raw-secret-value' },
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const toolset = buildToolset(new Set(['read', 'admin']));
+    const result = await runWithCredentials(
+      { serverUrl: FAKE_SERVER_URL, username: FAKE_USERNAME, apiToken: FAKE_TOKEN },
+      () => toolset.dispatch('comet_backup_get_user', { username: 'comet-user' }),
+    );
+
+    const output = textOf(result);
+    expect(result.isError).toBeFalsy();
+    for (const secret of [
+      'azb-secret-value',
+      'comet-secret-value',
+      'encrypted-secret-value',
+      'connectwise-secret-value',
+      'totp-secret-value',
+      'b2-secret-value',
+      'app-secret-value',
+      'bucket-secret-value',
+      'account-secret-value',
+      'raw-secret-value',
+      'unknown-secret-value',
+    ]) {
+      expect(output).not.toContain(secret);
+    }
+    for (const secretKey of [
+      'AZBAccountKey',
+      'B2Key',
+      'AppKey',
+      'CometBucketKey',
+      'EncryptedEncryptionKey',
+      'ConnectWisePrivateKey',
+      'TOTPKey',
+      'AccountKey',
+      'UnknownSecret',
+      'RawSecrets',
+    ]) {
+      expect(output).not.toContain(secretKey);
+    }
+    expect(output).toContain('comet-user');
+    expect(output).toContain('comet-user@example.com');
+    expect(output).toContain('Acme');
+    expect(output).toContain('Active');
+    expect(output).toContain('true');
+    expect(output).toContain('2026-01-01T00:00:00Z');
+    expect(output).toContain('UserCount');
+    expect(output).toContain('DestinationCount');
+    expect(output).toContain('daily');
+    expect(output).toContain('production');
+    expect(output).toContain('destination-1');
+    expect(output).toContain('Acme AWS');
+    expect(output).toContain('S3');
+    expect(output).toContain('destination-2');
+    expect(output).toContain('Acme B2');
+    expect(output).toContain('B2');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('calls the mapped Comet endpoint for server_info', async () => {
     stubPublicDns();
     lockGatewayMode();

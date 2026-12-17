@@ -37,6 +37,106 @@ function optionalNumber(args: ToolArgs, key: string): number | undefined {
   return v;
 }
 
+const SAFE_USER_FIELDS = new Set([
+  'userid',
+  'user',
+  'targetuser',
+  'username',
+  'emailaddress',
+  'email',
+  'accountname',
+  'displayname',
+  'status',
+  'isenabled',
+  'enabled',
+  'createdat',
+  'updatedat',
+  'lastloginat',
+  'accountid',
+  'customerid',
+  'organizationid',
+  'userstatus',
+  'accountstatus',
+  'totalusers',
+  'policyname',
+  'policies',
+  'policynames',
+  'groupname',
+  'groups',
+  'groupnames',
+  'usercount',
+  'destinationcount',
+  'totaldestinations',
+]);
+
+const SAFE_DESTINATION_FIELDS = new Set([
+  'destinationid',
+  'destination',
+  'bucketid',
+  'name',
+  'displayname',
+  'type',
+  'provider',
+]);
+
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/[_-\s]/g, '');
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function projectPolicy(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) =>
+      isObject(entry) ? projectPolicy(entry) : { PolicyName: entry },
+    );
+  }
+  if (!isObject(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, fieldValue] of Object.entries(value)) {
+    if (normalizeKey(key) === 'policyname' || normalizeKey(key) === 'groupname') {
+      out[key] = fieldValue;
+    }
+  }
+  return out;
+}
+
+function projectDestination(value: unknown): unknown {
+  if (Array.isArray(value)) return value.flatMap((entry) => (isObject(entry) ? [projectDestination(entry)] : []));
+  if (!isObject(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, fieldValue] of Object.entries(value)) {
+    if (SAFE_DESTINATION_FIELDS.has(normalizeKey(key))) out[key] = fieldValue;
+  }
+  return out;
+}
+
+function projectDestinations(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(projectDestination);
+  return projectDestination(value);
+}
+
+function projectUserProfile(value: unknown): Record<string, unknown> {
+  if (!isObject(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, fieldValue] of Object.entries(value)) {
+    const normalized = normalizeKey(key);
+    if (normalized === 'user' || normalized === 'targetuser') {
+      out[key] = projectUserProfile(fieldValue);
+    } else if (SAFE_USER_FIELDS.has(normalized)) {
+      out[key] =
+        normalized === 'policies' || normalized === 'groups' || normalized === 'policynames' || normalized === 'groupnames'
+          ? projectPolicy(fieldValue)
+          : fieldValue;
+    } else if (normalized === 'destinations' || normalized === 'destination') {
+      out[key] = projectDestinations(fieldValue);
+    }
+  }
+  return out;
+}
+
 /** Tiers from TypeSafe Jev (jev-latest), 2026-12-16 — see tool-tiers.json. */
 function textTool(
   name: string,
@@ -101,16 +201,18 @@ export const CATALOG_TOOLS: readonly ToolDef[] = [
   textTool(
     'comet_backup_get_user',
     'admin',
-    'Get a Comet Backup user profile, including Destinations (storage vaults) (admin/get-user-profile). Credential fields in the profile response are redacted by this server when present as known secret keys.',
+    'Get a Comet Backup user profile, including safe destination metadata (admin/get-user-profile).',
     {
       username: { type: 'string', description: 'Target Comet username (TargetUser).' },
     },
     ['username'],
     async (args, creds) =>
-      cometPost(creds, {
-        path: '/api/v1/admin/get-user-profile',
-        fields: { TargetUser: requireString(args, 'username') },
-      }),
+      projectUserProfile(
+        await cometPost(creds, {
+          path: '/api/v1/admin/get-user-profile',
+          fields: { TargetUser: requireString(args, 'username') },
+        }),
+      ),
   ),
 
   textTool(
