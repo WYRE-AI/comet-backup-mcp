@@ -1,0 +1,74 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.WYRE-AI/comet-backup-mcp",
+  "title": "Comet Backup",
+  "description": "Read-only MCP server for the Comet Backup Management Console REST API.",
+  "repository": {
+    "url": "https://github.com/WYRE-AI/comet-backup-mcp",
+    "source": "github"
+  },
+  "version": "0.0.0",
+  "websiteUrl": "https://github.com/WYRE-AI/comet-backup-mcp",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/wyre-ai/comet-backup-mcp:0.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "COMET_SERVER_URL",
+          "description": "Customer Comet Backup Management Console HTTPS origin (Self-Hosted or Comet-Hosted).",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "COMET_USERNAME",
+          "description": "Comet Backup Management Console admin username (a dedicated API admin is recommended).",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "COMET_API_TOKEN",
+          "description": "Comet Backup admin personal API token (AuthType=Token). Not an Account Portal Bearer token.",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "COMET_TOOL_TIERS",
+          "description": "Comma-separated tool tiers: read, admin. Default read,admin. X-Conduit-Tool-Tiers can only narrow this set.",
+          "isRequired": false,
+          "default": "read,admin",
+          "format": "string"
+        },
+        {
+          "name": "MCP_TRANSPORT",
+          "description": "Set to 'stdio' for local CLI use; the image defaults to 'http' for gateway hosting.",
+          "isRequired": true,
+          "default": "stdio",
+          "format": "string",
+          "value": "stdio"
+        },
+        {
+          "name": "AUTH_MODE",
+          "description": "Credential source: 'env' reads COMET_* credentials locally; 'gateway' expects X-Comet-* headers from the WYRE MCP Gateway.",
+          "isRequired": true,
+          "default": "env",
+          "format": "string",
+          "value": "env"
+        },
+        {
+          "name": "LOG_LEVEL",
+          "description": "Log verbosity: debug, info, warn, error",
+          "isRequired": false,
+          "default": "info",
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}
